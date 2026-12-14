@@ -1,0 +1,243 @@
+# Fibber — build spec
+
+**Stellar Hacks: Full Orbit** (DoraHacks) · risk-gated agent wallet · solo entry
+Status: SPEC ONLY — no repo, no commits before Dec 14 16:00 UTC (submission window opens; only in-window work is scored).
+
+## 1. Pitch (one paragraph)
+
+Fibber is a Soroban smart account where a human sets a spending policy once — daily
+budget, token allowlist, recipient allowlist, risk threshold — and an agent executes
+payments over MPP within that policy. A separate risk-scoring contract has veto power
+over **every** payment: score at or above threshold, or scorer unavailable, or any
+error → the payment is refused. Fail-closed everywhere. The twist vs. the Ideas-page
+prompt ("agent wallet with real limits") is the risk-verdict gate; x402 paywalls and
+agent registries are explicitly listed as oversaturated, so neither is the product.
+
+## 2. Locked decisions
+
+| Decision | Value | Why |
+|---|---|---|
+| Rail | **MPP charge (pull mode)** | No facilitator, no API keys — judge runs 2 processes. One on-chain SAC transfer per request ⇒ gate fires on every payment. Stock SDK server, we write the agent client. |
+| Name | **Fibber** | folder + repo + README title |
+| Signer model | Owner ed25519 key + agent as **CAP-71 delegate** (Protocol 27) | Matches the 2026 "smart-account delegation" headline; owner also signs directly for admin. Fallback: two plain signers (see §10) |
+| Scorer | **Separate contract**, rule-based signals, honest labels | Pluggability IS the story; README states plainly it is deterministic heuristics, not ML |
+| Network | Testnet (Protocol 30 "Bell") | Smart-account kits unaudited per Resources tab — keep value small; testnet resets are scripted around |
+| UI | One static page, system fonts, zero CDN deps | Same house rules as PesaRoute |
+
+## 3. Judging map (Working 30 / Innovation 25 / Market 25 / Quality 20)
+
+- **Working 30** — `cargo test` green; `npm run setup && npm run demo` runs the full
+  scenario matrix on testnet; contract IDs + tx hashes in `docs/SUBMISSION.md`.
+- **Innovation 25** — risk-verdict veto in the auth path (nobody else's prompt has it);
+  CAP-71 delegation; scorer as swappable contract. NOT claimed: ML, x402, registries.
+- **Market 25** — "agents that can spend, but only within limits you set" = the
+  Ideas-tab Medium prompt, extended. Demo shows the failure modes operators fear.
+- **Quality 20** — every gate has a test that proves *refusal*, not just acceptance;
+  honest README incl. what is mocked; AGENTS.md with the one-command demo.
+
+## 4. Architecture
+
+### Contracts (Rust / soroban-sdk 30.0.0)
+
+```
+fibber-account (contract account, CustomAccountInterface)
+  ├─ policy: { daily_budget, window_secs, token_allowlist, recipient_allowlist, risk_threshold }
+  ├─ signers: owner_pk (ed25519), agent address (CAP-71 delegate), scorer address
+  ├─ __check_auth: authenticate → policy check → risk gate → (delegate_auth if agent)
+  └─ admin (owner-only): set_policy, set_scorer, set_agent, pause
+
+fibber-risk (scorer)
+  ├─ score(payment) -> { score: u32 0..=100, reasons: Vec<Reason> }
+  ├─ owns payment history (for velocity / first-time-recipient signals)
+  ├─ owner config: weights, paused flag
+  └─ paused or erroring scorer ⇒ account refuses (fail-closed)
+
+token = testnet USDC SAC  CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA
+        issuer            GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5
+```
+
+### `__check_auth` flow (the gate)
+
+```
+__check_auth(payload, signature: Option<OwnerSig>, contexts)
+  1. delegates = env.custom_account().get_delegated_signers()
+  2. if delegates non-empty:            // agent path (CAP-71)
+       must be exactly [registered agent] else Err(UnknownDelegate)
+       role = Agent
+     else:                              // owner-direct path
+       signature must be Some, ed25519-verify vs owner_pk else Err(Unauthorized)
+       role = Owner
+  3. for each Context::Contract c where c.fn_name in {transfer, approve, burn}:
+       - always: risk gate — scorer.score(...) ; score >= threshold ⇒ Err(RiskVetoed)
+                 scorer call Err/panic ⇒ Err(ScorerUnavailable)   [fail-closed]
+       - if role == Agent: policy check (per §5) ⇒ Err(DailyBudgetExceeded |
+                 TokenNotAllowlisted | RecipientNotAllowlisted)
+  4. non-payment contexts: Owner ⇒ allow; Agent ⇒ Err(AgentScopeExceeded)
+     (agent cannot reach set_policy / set_scorer / set_agent / admin fns)
+  5. if role == Agent: env.custom_account().delegate_auth(&agent)   // host verifies agent sig
+```
+
+Verified from host source (`rs-soroban-env/soroban-env-host/src/auth.rs`):
+- L1035–1036: the authentication frame covers `__check_auth` **and any calls it
+  makes** ⇒ calling the scorer contract from `__check_auth` is in-design.
+- L127–128: `__check_auth` may re-enter auth via `require_auth` on other addresses.
+- `ensure_check_auth_frame` (frame.rs L1353) restricts only the two delegation host
+  fns to inside `__check_auth`; ordinary cross-contract calls carry no ban.
+- **Spike 0 (first test written):** unit test proving `__check_auth` → scorer call
+  works under `try_invoke_contract_check_auth`. If it fails, fallback F1 (§10).
+
+### Why refusals are real, not simulated
+
+MPP pull mode: client prepares+simulates the SAC transfer (`prepareTransaction`),
+server re-simulates to verify, then broadcasts. `require_auth(from=account)` runs
+`__check_auth` **during simulation** ⇒ a vetoed payment fails before any tx exists.
+Defense in depth: if state changes between simulate and broadcast, `__check_auth`
+runs again on-chain ⇒ tx fails with diagnostic `Error(Contract, #N)` (host escalates
+the caller-visible error to generic `Auth(InvalidAction)` — assert via
+`env.host().get_diagnostic_events()`, exactly as the official delegate-auth test does).
+
+"Accepted ≠ paid" holds: gate approval → transfer can still fail (balance) → whole tx
+rolls back, including scorer history writes (Soroban tx atomicity). UI/README must
+distinguish *gate approved* from *settled*.
+
+### Receipts / events
+
+- Approval: committed event `payment_approved { to, amount, token, score, reasons }`.
+- Refusal: failed tx + diagnostic error code (a refusal you can point judges at —
+  broadcast one deliberately-failing tx with `--skip-preflight` so it has a hash).
+- Scorer history writes persist only when the tx succeeds ⇒ no phantom velocity.
+
+## 5. Policy + risk signals
+
+Policy (set by owner, owner-updatable — "set once" is the story, mutability is the
+demo's need; README says so):
+
+```rust
+Policy { daily_budget: i128, window_secs: u32, token_allowlist: Vec<Address>,
+         recipient_allowlist: Vec<Address>, risk_threshold: u32 }
+```
+
+Budget = rolling window: `if now - window_start >= window_secs { reset }`; track
+`spent` across ALL transfer contexts in one auth entry (spend-left map pattern from
+the official Complex Account example).
+
+Risk signals v1 (deterministic, on-chain state only — labeled **rule-based, not ML**):
+
+| Signal | Weight (default) |
+|---|---|
+| S1 recipient never seen by scorer (first-time) | 40 |
+| S2 amount > 50% of remaining daily budget | 30 |
+| S3 velocity ≥ 3 payments in window | 30 |
+| S4 amount ≥ 90% of remaining budget (near-limit probe) | 20 |
+
+`score = min(100, Σ weights)`; threshold default 70; owner tunes weights on scorer,
+threshold on account. Reasons vector returned, emitted in the approval event.
+Refusal tests must cover: exactly-at-threshold (refused, `>=`), one-below (allowed).
+
+## 6. MPP integration
+
+Server: stock `@stellar/mpp` charge server (per official charge guide) — merchant
+verifies + broadcasts, no facilitator, `Store.memory()` for replay protection (v0.7).
+
+Agent client: builds the SAC transfer with `from = fibber-account` and attaches our
+custom auth entry (owner signature, or agent credentials `AddressWithDelegates`).
+**Spike 1 (Dec 14):** determine whether `@stellar/mpp` client supports a
+contract-account payer / custom signer. If not → write a thin client against
+draft-stellar-charge-00 that speaks the same challenge/credential headers; server
+code unchanged (it only validates a signed transfer).
+
+Client habits (from the x402 paywall reference, borrowed not copied): single-flight
+per request (no concurrent double-pay), re-validate fresh challenge on retry —
+abort if recipient or amount changed; correlate each response to its own challenge
+id (no stale-result swallowing).
+
+Env (all testnet, no secrets in repo): `MPP_SECRET_KEY`, `STELLAR_RECIPIENT`,
+`AGENT_SECRET`, `ACCOUNT_ID`, `SCORER_ID`, `RPC_URL`.
+Keys: `.env` gitignored, `.env.example` committed, generated by `npm run setup`.
+
+## 7. Demo scenario matrix (UI buttons + `npm run demo` script)
+
+| # | Scenario | Expected |
+|---|---|---|
+| 1 | Agent → allowlisted merchant, 0.01 USDC, within budget | ✅ settled, receipt event, score shown |
+| 2 | Agent → non-allowlisted recipient | ❌ `RecipientNotAllowlisted` |
+| 3 | Agent bursts past daily budget (3rd payment) | ❌ `DailyBudgetExceeded` |
+| 4 | First-time recipient + near-limit amount ⇒ score ≥ threshold | ❌ `RiskVetoed` (score + reasons shown) |
+| 5 | Owner pauses scorer, agent pays | ❌ `ScorerUnavailable` — fail-closed demo |
+| 6 | Agent calls `set_policy` | ❌ `AgentScopeExceeded` |
+| 7 | Owner updates policy, agent pays again | ✅ works (role separation) |
+
+Scenario 4 is the money shot: UI shows the verdict card — score, threshold, reasons —
+and the refusal.
+
+## 8. Test discipline (every gate proves refusal)
+
+Contract tests (`cargo test`, workspace `contracts/`):
+
+1. unknown signer rejected · 2. empty delegates + no signature rejected ·
+3. unregistered delegate rejected · 4. agent over budget rejected ·
+5. token not allowlisted rejected · 6. recipient not allowlisted rejected ·
+7. score == threshold rejected (boundary) · 8. score == threshold-1 allowed ·
+9. **scorer panicking ⇒ payment refused (fail-closed, the money test)** ·
+10. scorer paused ⇒ refused · 11. agent cannot call admin fns ·
+12. owner direct path works · 13. agent delegate path works ·
+14. multi-transfer auth entry sums budget correctly ·
+15. window rollover resets budget (`env.ledger().with_sequence/with_timestamp`) ·
+16. non-payment context from agent rejected.
+
+Assertion style: exact error codes via `try_invoke_contract_check_auth` (owner/direct
+paths); `env.set_auths` + wrapper contract + diagnostic-event matching for the
+delegate path (per official delegate-auth docs — `try_invoke_contract_check_auth`
+does not support delegated auth). Refusal tests assert BOTH the generic caller-visible
+error AND the diagnostic `Error(Contract, #n)`.
+
+## 9. Repo layout + run instructions (Dec 14)
+
+```
+fibber/
+├── README.md            # What/who/How to run (required by judges) + honest status
+├── AGENTS.md            # one-command demo pointer
+├── contracts/           # cargo workspace: fibber-account, fibber-risk + tests
+├── server/              # MPP merchant, agent client, static/ (zero-dep UI)
+├── scripts/             # setup (keys/fund/deploy/policy), demo scenarios
+└── docs/                # SPEC.md, RESEARCH.md, SUBMISSION.md (IDs + tx hashes)
+```
+
+Judge path: `git clone` → `npm run setup` (friendbot + Circle faucet + deploy + set
+policy; idempotent, scripted for testnet resets) → `cargo test` → `npm run demo` →
+open `http://localhost:3001`. Two dependencies to install: Rust toolchain + Node ≥22.23.
+
+## 10. Risks & fallbacks
+
+| Risk | Mitigation |
+|---|---|
+| F1: cross-contract call from `__check_auth` blocked/metered oddly | Inline scoring module in account crate (same tests); scorer contract becomes an optional refresher. Spec §4 step 3 unchanged semantically. |
+| F2: `@stellar/mpp` client can't do contract-account payer | Thin charge client per draft-stellar-charge-00; server untouched. |
+| F3: CAP-71 delegate path too fiddly in tests | Two plain signers (owner + agent ed25519), role by pubkey. Lose "delegation" optics, keep every gate. |
+| F4: `Option<OwnerSig>` Void decoding | Spike in test 13; else Signature = enum. |
+| F5: testnet reset mid-build | `npm run setup` idempotent; README documents re-run. |
+| F6: simulation-only refusal has no tx hash | Broadcast one refusal with skip-preflight ⇒ on-chain failed tx hash for judges. |
+| F7: scope creep (second rail, channels, ML claims) | Out of scope by definition: one rail, charge mode only, rule-based scorer, no x402. |
+
+## 11. Timeline (UTC)
+
+- **Dec 11–13** — research + this spec. NO repo. (User: pre-registration on DoraHacks
+  needs their login — do it now, it's open.)
+- **Dec 14** — register, fresh repo, scaffold, Spike 0 (scorer-call-in-check_auth),
+  Spike 1 (MPP contract payer), read Resources tab for day-of changes.
+- **Dec 15–17** — account contract: policy, auth paths, admin. Tests 1–6, 11–14.
+- **Dec 18–19** — scorer contract + risk gate wiring. Tests 7–10, 15–16.
+- **Dec 20–21** — MPP server + agent client; scenario 1 green end-to-end on testnet.
+- **Dec 22–24** — UI, scenario matrix 2–7, events/receipts display.
+- **Dec 25–26** — README/AGENTS.md, deploy, record contract IDs + tx hashes
+  (incl. one broadcast refusal), honest-status pass.
+- **Dec 27** — judge dry run: clone fresh in a clean dir, follow README only.
+- **Dec 28** — submit (deadline Dec 29 20:00 UTC). Video optional; only if time.
+
+## 12. Submission checklist
+
+- [ ] Public GitHub repo, README: what it does / who it's for / How to run
+- [ ] Contract IDs + tx hashes in docs/SUBMISSION.md (approvals AND a refusal)
+- [ ] `cargo test` output green, pasted honestly
+- [ ] What's mocked stated plainly (scorer = rule-based; testnet only)
+- [ ] Didit photo ID + selfie within 14 days of prize notice (user action)

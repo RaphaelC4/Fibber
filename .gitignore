@@ -1,0 +1,16 @@
+# Keys & env — never commit
+.env
+*.secret
+*.key
+
+# Rust / Soroban
+target/
+*.wasm
+
+# Node
+node_modules/
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+*.swp
