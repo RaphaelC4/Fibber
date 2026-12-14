@@ -1,0 +1,16 @@
+[package]
+name = "fibber-account"
+version.workspace = true
+edition = "2021"
+publish = false
+rust-version = "1.92.0"
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
