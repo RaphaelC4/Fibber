@@ -241,3 +241,51 @@ open `http://localhost:3001`. Two dependencies to install: Rust toolchain + Node
 - [ ] `cargo test` output green, pasted honestly
 - [ ] What's mocked stated plainly (scorer = rule-based; testnet only)
 - [ ] Didit photo ID + selfie within 14 days of prize notice (user action)
+
+## 13. Amendments — Dec 15 (spike results + judge-feedback alignment)
+
+### Spike 1 result: F2 TRIGGERED — stock MPP SDK cannot pay from a contract account
+
+Evidence (stellar-mpp-sdk @ main, read Dec 15):
+- Client `charge()` **requires** `keypair`/`secretKey` and hardcodes
+  `from = clientKP.publicKey()` in both the transfer op and the signed-tree
+  assertion (`Charge.ts` client L157–160, expectedTransfer). No payer param.
+- Server pull path derives expected `from` from `credential.source` DID via
+  `publicKeyFromDID` → `Keypair.fromPublicKey` (server `Charge.ts` L1380):
+  any non-ed25519 (`C...` contract) address throws.
+- Server sponsored path `validateAuthEntries` → `verifyAuthEntrySignature`:
+  doc says verbatim *"contract (custom `__check_auth`) authorizers cannot be
+  verified off-chain and are rejected"*.
+- The charge verifier deliberately does **not** unwrap CAP-71
+  `AddressWithDelegates` (`getAddressCredentials.ts`) — delegated entries
+  rejected too.
+
+**Revised rail implementation (F2 fallback, upgraded):** the original spec's
+"server untouched" is wrong — the stock *server* also rejects contract payers.
+We now plan **thin client AND thin server verification, both speaking the MPP
+charge protocol** (draft-stellar-charge-00): 402 challenge → credential →
+verify → broadcast. Server verification = simulate transfer **in enforce
+mode** (this is exactly where `__check_auth`/our gate executes) + transfer-args
+match + challenge freshness + tx dedup. **Unchanged:** no facilitator, no API
+keys, one on-chain SAC transfer per payment (gate fires every time), judges run
+2 processes, rail choice MPP charge stands.
+Open task for the server milestone (Dec 20–21): determine whether `mppx`
+method plumbing is reusable (`Method.toClient` + custom `verify` hook) or
+implement the header dance fully per spec.
+
+### Judge/mentor feedback alignment (Dec 15 checklist)
+
+| Feedback | Where it is handled |
+|---|---|
+| Agent can't move funds directly — only requests authorized invocations | README "How it works": funds held by `fibber-account`; agent supplies auth-entry credentials; host requires `__check_auth` approval |
+| Identity precision — what gets signed | Owner: ed25519 sig over auth payload (address credentials). Agent: CAP-71 `AddressWithDelegates` — agent signs the delegate preimage, account validates via `get_delegated_signers`. README §Signers |
+| Scorer trust model — on-chain, show computation | Scorer IS a separate on-chain contract; README shows weight table S1–S4 + exact formula; missing/erroring scorer ⇒ `ScorerUnavailable` (fail-closed); honest: rule-based, **not ML** |
+| Veto visible: exact rejection reason + allowed payment w/ tx link + receipt | Verdict card UI (score, threshold, reasons); `docs/SUBMISSION.md` has approval tx hash **and** refusal tx hash |
+| Test token + testnet, no production claims | README honest status: testnet only, test USDC, unaudited smart-account kits warning |
+| Three cases: allowed / over-budget / scorer unavailable | Demo scenarios 1, 3, 5 (subset of our 7) |
+| Implemented vs mocked | README "Honest status" section |
+| Don't give agent the secret key | Agent = CAP-71 delegate signer; never holds owner key |
+| Veto in contract auth path, not client-side | `__check_auth` gate — Spike 0 proved it works |
+| Don't call a threshold rule "AI" | Labeled rule-based everywhere |
+| No scope creep (tokens/chains/dashboards) | F7 |
+| Don't present mocked scoring as live | Honest labels; spike's fixed-score stub replaced by real rule contract before submission |

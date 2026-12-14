@@ -77,19 +77,35 @@ session; re-check the hackathon Resources tab that morning for day-of changes.
 
 ## Rails
 
-### MPP (chosen)
+## Rails
 
-- Charge intent: one SAC `transfer` per request. **Pull mode** (default): client
-  prepares+signs, server verifies (simulate + validate transfer events) + broadcasts.
-  Sponsored fees option: client signs only auth entries, server rebuilds tx as source.
-- Push mode: client broadcasts, sends `signedHash` credential.
-- Server: `Mppx.create({ secretKey, methods: [stellar.charge({ recipient, currency:
-  USDC_SAC_TESTNET, network, store: Store.memory() })] })` — v0.7 REQUIRES store.
-- Client (stock): `stellar.charge({ keypair, mode })` polyfills fetch; 402 handled
-  transparently. **Open question = contract-account payer (Spike 1).**
+### MPP (chosen) — Spike 1 result Dec 15: stock SDK canNOT pay from a contract account
+
+- **Spike 1 verdict: F2 TRIGGERED.** stellar-mpp-sdk (main, Dec 15):
+  - Client `charge()` requires `keypair`/`secretKey`; `from` hardcoded to
+    `clientKP.publicKey()` (client `Charge.ts` L157–160, `expectedTransfer`,
+    both transfer-op constructions). No payer-address parameter.
+  - Server pull path: `expectedFrom = publicKeyFromDID(credential.source)`
+    → `Keypair.fromPublicKey` (server `Charge.ts` L1362–1385) rejects
+    non-G... addresses ⇒ `from = C...` contract is impossible.
+  - Server `validateAuthEntries` (L862, called L574 sponsored path) →
+    `verifyAuthEntrySignature` (verify-auth.ts): *"contract (custom
+    `__check_auth`) authorizers cannot be verified off-chain and are
+    rejected"*; also rejects `AddressWithDelegates` (getAddressCredentials.ts
+    deliberately stricter than stellar-sdk helper).
+  - Unsponsored pull path (L656–669): `simulateTransfer(tx)` +
+    `validateSimulationEvents` — event validation expects `from` match too.
+- **Consequence:** thin client AND thin server verification, both speaking
+  MPP charge protocol (draft-stellar-charge-00). Server verify = enforce-mode
+  simulation (= our gate runs) + args match + freshness + dedup. Rail decision
+  unchanged (no facilitator, one SAC transfer per payment).
+- **Server milestone task (Dec 20–21):** inspect `mppx` package (imported as
+  `mppx` / `mppx/client`, Method.toClient + `verify({credential})` hook at
+  server `Charge.ts` L169) for reusability; else implement headers per spec.
+- Charge intent: one SAC `transfer` per request. Pull mode semantics
+  (client prepares+signs, server verifies + broadcasts) kept.
 - Spec: draft-stellar-charge-00 (github.com/tempoxyz/mpp-specs). SDK:
-  github.com/stellar/stellar-mpp-sdk · demo: mpp.stellar.buzz.
-- Deps: `npm install @stellar/mpp mppx @stellar/stellar-sdk` (+ viem peer).
+  github.com/stellar/stellar-mpp-sdk (source read for spikes). Demo: mpp.stellar.buzz.
 - Session/channel mode exists (one-way-channel, off-chain commitments) — OUT OF SCOPE
   (per-payment on-chain gate is the story; channels bypass it).
 
