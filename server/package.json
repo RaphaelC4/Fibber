@@ -1,0 +1,26 @@
+{
+  "name": "fibber-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Fibber: MPP charge merchant server + gated-wallet agent client (testnet)",
+  "engines": {
+    "node": ">=22.23"
+  },
+  "scripts": {
+    "start": "tsx src/http.ts",
+    "agent": "tsx src/agent-cli.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.4.0",
+    "mppx": "^0.22.20",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  }
+}
