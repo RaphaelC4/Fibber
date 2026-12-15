@@ -112,12 +112,15 @@ npm start                            # port 8787
 1. Open `http://localhost:8787`, hard-refresh, confirm: gate pill **gate active**,
    score **80**, meter **80% warn**, 4 accounts, 6 policy rows.
 2. Budget state check — the demo arc restarts automatically once payments age
-   out of the 24 h window. To get a clean **PAID** take immediately instead of
-   waiting, temporarily widen the budget, then restore:
+   out of the 24 h window. Expected recording state: `spent_in_window = 400000`
+   → the **next click vetoes #2 at score 80** — that is the payoff take, so
+   record T2/T4/T3 **first, under the demo policy**. Only the PAID takes
+   (T1/T6) need the widened budget, and it is applied + restored inside that
+   step (order matters — see the gate note under the Takes table):
    ```sh
-   npm run admin -- set-policy ../scripts/policy-wide.json   # budget 10 M units — S2/S4 can't fire, next click is a clean PAID
-   # ...record the PAID take...
-   npm run admin -- set-policy ../scripts/policy-demo.json   # ALWAYS restore (verified working: set → read → restore)
+   npm run admin -- set-policy ../scripts/policy-wide.json   # budget 10 M units — S2/S4 cannot fire
+   # ...record T1 (and T6)...
+   npm run admin -- set-policy ../scripts/policy-demo.json   # ALWAYS restore (verified: set → read → restore)
    ```
    Restored state must end as: budget 500000 · window 86400 · threshold 70 ·
    policy = `scripts/policy-demo.json` (this is what judges will find).
@@ -125,15 +128,29 @@ npm start                            # port 8787
 4. Recorder: OBS (or Win+Alt+R), 1920×1080, 30 or 60 fps, system audio off,
    mic on, -12 dB peaks. Two files: `screen.mp4` + `voice.wav`.
 
-### Takes (record in this order)
-| Take | Frame | Action to record |
-| ---- | ----- | ---------------- |
-| T1 | 3 | Fresh console → click **Run agent payment** → wait for **PAID** → click the tx link → explorer shows the transaction |
-| T2 | 4 | Next click → **REFUSED · NO FUNDS MOVED** with `contract error #2` (state note: with the restored demo policy the arc's next click vetoes — see `scripts/DEPLOYMENT.md`) |
-| T3 | 4b (optional) | Take B above: `STELLAR_RECIPIENT` swap → `contract error #9` |
-| T4 | 5 | Scorer pause for `NO VERDICT` → error #1: `stellar contract invoke --id CAQDU6NRFEWHXDBL6QUE3UAMV4UQCL2LZT6DFYVEQ622L27QCT5ZSVQW --network testnet --source-account owner -- pause` → next click → `risk scorer unavailable` → then `… -- unpause`. **Not** `npm run admin -- pause` — that pauses the *wallet* (#10). Verified: `is_paused` false → pause → true → unpause → false |
-| T5 | 2, 6 | No recording needed — pure type frames, built in `board.html` |
-| T6 | 3 | Terminal: `npm run agent` printing the same loop, for a cutaway |
+### Takes (record in this order — the order is load-bearing)
+
+**Gate note (from the contract's `__check_auth`):** pause → token/recipient
+allowlists → **budget (#7)** → **risk gate (#1 / #2)** → spend recorded *last*.
+So: refusals never consume budget (repeat clicks are safe); once a PAID take
+has pushed `spent` to the budget, later clicks report **#7 before ever reaching
+the scorer** — which is why the refusal takes come first; the recipient gate
+runs *before* budget, so T3 works in any state.
+
+| Take | Frame | State needed | Action to record |
+| ---- | ----- | ------------ | ---------------- |
+| **T2** | 4 | demo policy · `spent 400000` (the pre-flight state) | click → **REFUSED · NO FUNDS MOVED**, `contract error #2`, score 80 — the payoff. **Record this first** |
+| **T4** | 5 | demo policy · `spent 400000` (budget still passes: 400000+100000 ≤ 500000, so the click reaches the risk gate) | scorer pause: `stellar contract invoke --id CAQDU6NRFEWHXDBL6QUE3UAMV4UQCL2LZT6DFYVEQ622L27QCT5ZSVQW --network testnet --source-account owner -- pause` (verified `is_paused` false→true→false) → click → `risk scorer unavailable` → error #1 → same command with `unpause`. **Not** `npm run admin -- pause` — that pauses the *wallet* (#10) |
+| T3 | 4b (optional) | any state — recipient gate runs before budget | Take B above: `STELLAR_RECIPIENT` swap → `contract error #9`. Restore the env line afterwards |
+| **T1** | 3 | **`set-policy ../scripts/policy-wide.json` first** | click **Run agent payment** → wait for **PAID** → click the tx link → explorer shows the transaction |
+| T6 | 3 | **still widened — before the restore** | terminal `npm run agent` printing the same PAID loop, for a cutaway |
+| restore | — | — | `npm run admin -- set-policy ../scripts/policy-demo.json` → confirm `GET /api/state` reads budget 500000 / threshold 70 |
+| T5 | 2, 6 | — | no recording needed — pure type frames, built in `board.html` |
+
+State note: the T1/T6 payments land in the same 24 h window, so after the
+restore `spent = 500000` and the next click reports #7 until the window rolls —
+`scripts/DEPLOYMENT.md` documents this; within 24 h the arc restarts from
+click 1 with no on-chain reset.
 
 ### Post
 - Burn captions from the table above (they're also printed inside each frame,
