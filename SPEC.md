@@ -318,3 +318,70 @@ record changed as follows:
   paused scorer ⇒ `ScorerUnavailable` ⇒ unpause ⇒ works (§8 test 10).
 - **SPEC §8 is now 16/16.** Workspace tests 28/28 green; wasm builds
   `fibber_account.wasm` 13847 B, `fibber_risk.wasm` 7442 B.
+
+### Amendment — Dec 15: rail milestone pulled forward; mppx open task RESOLVED
+
+The Dec 20–21 rail milestone was started on Dec 15 (contracts finished
+early). First item was the Spike-1 open task — *is `mppx` method plumbing
+reusable?* — investigated against `mppx` main (0.22.20) and
+`@stellar/mpp` (0.7.1) source, both read locally:
+
+**Result: yes, reusable — and chosen.** mppx is the reference protocol
+implementation (challenge HMAC/binding, expiry, credential + receipt
+codecs, 402 Problem-Details error mapping, `Store` CAS replay
+protection). A payment method is a plain descriptor plus hooks:
+
+- `Method.from({ name: 'stellar', intent: 'charge', schema })` —
+  zod schemas for request/credential wire shapes;
+- `Method.toServer(descriptor, { defaults, request, validate, broadcast })`
+  — server hooks (`validate` = non-mutating checks, `broadcast` =
+  settle; the legacy combined `verify` also exists);
+- `Method.toClient(descriptor, { createCredential })` — client hook
+  that turns a challenge into a credential; the client fetch wrapper
+  performs the 402 retry.
+
+`@stellar/mpp` itself is an mppx method (peer-dep `mppx`), so the
+protocol plumbing we would have hand-rolled is available as a library.
+
+**What stays thin (F2, per §13 Spike-1 result):** the stock stellar
+`charge` *server* hooks are a closed closure (`doVerify`) with the
+contract-payer rejections baked in (`publicKeyFromDID` → `C...` throws,
+`verifyAuthEntrySignature` rejects contract authorizers and
+`AddressWithDelegates`), and the stock *client* hardcodes
+`from = keypair`. So we write our own `stellar` method on mppx:
+
+- **descriptor** — copied from `@stellar/mpp/charge` (MIT, attribution
+  in source), trimmed to the draft's pull mode (`type: "transaction"`
+  only; our server does not offer push modes);
+- **server `request` hook** — display amount → base units, injects
+  `methodDetails { network, credentialTypes: ['transaction'],
+  reference, issuedAt }` exactly as the stock server does;
+- **server `validate`** — draft-stellar-charge-00 unsponsored checks
+  (single `invokeHostFunction` → `transfer(from,to,amount)` on
+  `currency`, `to == recipient`, `amount == request.amount`, network
+  passphrase, `timeBounds.maxTime <= expires`) **plus enforce-mode
+  simulation — this is where `__check_auth` and the risk gate execute**
+  — plus SAC event check (only the expected balance change) and a
+  read-only store check (challenge outstanding, tx hash unconsumed);
+- **server `broadcast`** — CAS-claim challenge id + tx hash
+  (`Store.memory()`), submit the client's transaction unmodified, poll
+  to `SUCCESS`, return the spec `Payment-Receipt` (`method`,
+  `reference` = tx hash, `status`, `timestamp`); on-chain failure ⇒
+  `settlement-failed` (402), check failure ⇒ `verification-failed`;
+- **client `createCredential`** — builds the SAC transfer with
+  `from = fibber-account` (source = agent G-account pays fee + seq),
+  `timeBounds.maxTime = expires`, and attaches the CAP-71
+  `AddressWithDelegates` auth entry (root signature `Void`, delegate
+  `Vec[AccountSig]` over `HashIdPreimageSorobanAuthorizationWithAddress`)
+  — the exact port of `test.rs::entry_with`. Client habits (§6):
+  single-flight per resource, fresh-challenge term re-check (abort if
+  amount/currency/recipient changed), response correlated to its
+  challenge id.
+
+**Dependency note:** `@stellar/mpp@0.7.1` peer-pins `mppx@^0.13` while
+current mppx is `0.22` — depending on both would install two mppx
+copies. We depend on `mppx` + `@stellar/stellar-sdk` directly and copy
+the descriptor (the only thing `@stellar/mpp/charge` exports), with
+attribution. Unchanged: no facilitator, no API keys, one on-chain SAC
+transfer per payment (the gate fires every time), judges run 2
+processes, rail = MPP charge.
