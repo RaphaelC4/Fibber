@@ -39,9 +39,37 @@ risk `70201bdd62ad60acd6d788c60bf92765853e012640ca40478627f72de4f5c9de`.
 | merchant USDC trustline (changeTrust)         | `ee075aafc25c360375e8a728035f335c3a12d4da3aace30b398af3b619a5cd00` |
 | faucet drip → merchant (20 USDC, Circle)       | web request, no tx hash (delivered async) |
 | merchant → wallet contract, 1 USDC            | `151e1fd22bbb27d3d3d6d346e3e894f15dcfef0c20c8d2a1be54b0e804ab8283` |
-| **payment 1 (Scenario 1, 0.01 USDC, ALLOW)**  | `374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc` |
+| **payment 1 (ALLOW, settled)**                | `374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc` |
+| **payment 2 (ALLOW, settled)**                | `d02d646519f145d9d01f7ebb39d5c5fb0ffd9802917a9c24d01d1edf27d37420` |
+| owner `set_policy` tighten (budget 150000)    | `37ae282b9834c7da73550b410d157dee332fc394a55dfe6ec477db90401c6477` |
+| owner `set_policy` restore (budget 300000)    | `691b121c5fddbe7af8af91555a5f25b4d75a746bf5be8841c41d658f8ea49b1e` |
+| owner `pause` (wallet, scenario #10)          | `f3e0f4681cd95453cd0a754cb1e85c3d4b3b4fc84ed19ffd87334794972ba568` |
+| owner `unpause` (wallet)                      | `ecdc6305e8738154915bdfee9468f2f21a6bb8162fa48019c58e79685871cc5f` |
 
 Explorer: `https://stellar.expert/explorer/testnet/tx/<hash>`.
+
+## Demo scenarios (run 2026-12-15, all on testnet)
+
+Every refusal below was produced by the deployed contracts, not by client-side
+checks: the reason string is recovered from the enforce-mode simulation's
+diagnostic events (the host masks `__check_auth` failures as
+`Error(Auth, InvalidAction)`; `mapSimulationFailure` extracts the wallet's real
+contract error and the scorer's verdict from the events).
+
+| # | scenario | outcome | exact reason shown |
+|---| ---------- | ------- | ------------------ |
+| 1 | allowed payment (0.01 USDC) | **PAID** + receipt | tx `374232c1…`, payment 2 `d02d6465…`; wallet −0.01, merchant +0.01 verified on-chain |
+| 2 | scorer veto (score ≥ 70) | REFUSED, no funds moved | `risk veto: … (contract error #2) — scorer returned 80/100 (S2, S3, S4)` |
+| 3 | over daily budget | REFUSED, no funds moved | `daily budget exceeded: … (contract error #7)` (budget tightened to 150000 vs spent 200000, then restored) |
+| 4 | scorer paused | REFUSED, no funds moved | `risk scorer unavailable: … (contract error #1)`; preview showed `NO VERDICT: the scorer is paused, so the wallet fails closed` |
+| 5 | wallet paused by owner | REFUSED, no funds moved | `wallet paused: the owner has suspended agent payments (contract error #10)` |
+| 6 | signed credential posted straight to `/api/paid` (agent client-side check bypassed) | **server** 402 `problem+json` | `Payment verification failed: risk veto: … (contract error #2) — scorer returned 80/100 (S2, S3, S4)` |
+| 7 | malformed `Authorization` | 402 `payment-required` | standard challenge prompt (no credential presented) |
+
+Scenario 6 is the one that proves the veto lives **in the contract auth path**:
+the credential was valid, signed by the agent and passed every static check —
+the server's enforce-mode simulation ran the wallet's `__check_auth`, the gate
+refused inside the contract, and the server relayed the exact reason.
 
 ## Funding the wallet (demo setup)
 
@@ -63,8 +91,11 @@ stellar contract invoke --id <usdc-C> --network testnet --source-account merchan
 
 ## Policy (set at construction, `scripts/policy.json`)
 
-- `daily_budget`: **300 000** base units (0.03 USDC = three 0.01 payments; the fourth is
-  the over-budget refusal demo)
+- `daily_budget`: **300 000** base units (0.03 USDC = three 0.01 payments).
+  Two payments have settled (spent 200 000); the over-budget demo was run by
+  tightening the budget to 150 000 with `set_policy`
+  (`scripts/policy-tight.json`, tx `37ae282b…`) and restoring it after
+  (tx `691b121c…`)
 - `window_secs`: **86 400** (rolling 24 h)
 - `risk_threshold`: **70** (verdict ≥ 70 vetoes)
 - `token_allowlist`: testnet USDC only
@@ -112,3 +143,6 @@ stellar contract invoke --id <wallet-C> --network testnet --source-account deplo
   CLI cannot sign (contract roots are not signers). `npm run admin` builds the CAP-71
   owner-delegate entry instead — and that path doubles as proof that `__check_auth`
   runs for admin calls, not just payments.
+- Hand-built `ScVal` maps must have their keys in **lexical order** — the host
+  rejects an unsorted `ScMap` with `Error(Object, InvalidInput)` (the CLI's
+  spec-driven parser sorts them for you; `admin-cli.ts` sorts explicitly).
