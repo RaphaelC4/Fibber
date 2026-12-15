@@ -45,8 +45,22 @@ risk `70201bdd62ad60acd6d788c60bf92765853e012640ca40478627f72de4f5c9de`.
 | owner `set_policy` restore (budget 300000)    | `691b121c5fddbe7af8af91555a5f25b4d75a746bf5be8841c41d658f8ea49b1e` |
 | owner `pause` (wallet, scenario #10)          | `f3e0f4681cd95453cd0a754cb1e85c3d4b3b4fc84ed19ffd87334794972ba568` |
 | owner `unpause` (wallet)                      | `ecdc6305e8738154915bdfee9468f2f21a6bb8162fa48019c58e79685871cc5f` |
+| owner `set_policy` demo (budget 1000000)      | `3113d29a1914910e9593b782d3797b8b6bc22acd69e29864ab9d8346c0a50315` |
+| **payment 3 (UI button, ALLOW)**              | `44af50eac71d2557c1e055b17456aa583d39416400f4bd7e5a2a74463a7de702` |
+| owner `set_policy` threshold 100 (fail-tx prep) | `8800a992ca65f20a4a75d3249479b22ea9e48d0c6a6c9d482751dbc2d95a7c89` |
+| payment 4 (fail-tx attempt, gate-approved under threshold 100) | `0f8069310dbf9f7c12ecfdcc67803a021d7ba786b26b4a280c1e828f069417bc` |
+| owner `set_policy` restore (threshold 70)      | `2f468cdc59dfe1618be5d0730301cf39553e58d046009cb6f79204d4fd76c3df` |
+| payment 5 (fail-tx attempt, gate-approved: 30 < 70) | `cd79fd05f80ca7ff5e960bc85911d83524eb10f7363b2ba0482270fb1a8ee6fd` |
+| owner `set_policy` veto demo (budget 600000)  | `0d588e46ada250ac0c9e4cb5e2e9e7d54c0b61f1b908c479fcdc351f48825ac0` |
+| **refusal tx broadcast (FAILED, contract #2)** | `ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5` |
+| owner `set_policy` final restore (demo policy) | `355bd31fef3e0c12f5134a6ff7dec0c89b895880a11f6c7d2cec3ef7bc16b980` |
 
 Explorer: `https://stellar.expert/explorer/testnet/tx/<hash>`.
+
+Payments 4 and 5 were produced while engineering the broadcast refusal tx
+(SPEC §4): the wallet's gate approved them under the policy that was live at
+the time (threshold 100, then 30 < 70), so they are ordinary settled payments —
+labeled here so the count adds up: `spent_in_window = 500000` = five × 100000.
 
 ## Demo scenarios (run 2026-12-15, all on testnet)
 
@@ -65,11 +79,35 @@ contract error and the scorer's verdict from the events).
 | 5 | wallet paused by owner | REFUSED, no funds moved | `wallet paused: the owner has suspended agent payments (contract error #10)` |
 | 6 | signed credential posted straight to `/api/paid` (agent client-side check bypassed) | **server** 402 `problem+json` | `Payment verification failed: risk veto: … (contract error #2) — scorer returned 80/100 (S2, S3, S4)` |
 | 7 | malformed `Authorization` | 402 `payment-required` | standard challenge prompt (no credential presented) |
+| 8 | **deliberately-failing broadcast tx** (SPEC §4: preflight skipped so it has a hash) | tx **FAILED** on-ledger, only a fee burned | tx `ef37cff2…` — committed diagnostics: scorer `score 80 (S2, S3, S4)` → wallet `error {contract: 2}` |
 
 Scenario 6 is the one that proves the veto lives **in the contract auth path**:
 the credential was valid, signed by the agent and passed every static check —
 the server's enforce-mode simulation ran the wallet's `__check_auth`, the gate
 refused inside the contract, and the server relayed the exact reason.
+
+Scenario 8 gives the veto a **transaction hash**: the payment was signed and
+broadcast with preflight skipped; the ledger ran the real gate (policy tightened
+to budget 600000 first so the scorer returned 80 ≥ 70), `__check_auth`
+returned `Error(Contract, #2)`, and the tx failed with the diagnostics above
+visible on the explorer. No funds moved — only the transaction fee.
+
+## Demo arc (what a judge sees, in order)
+
+The live policy is `scripts/policy-demo.json` (budget 1 000 000, threshold 70).
+Each click of **Run agent payment** on the one-page UI:
+
+1. clicks 1–4 → **PAID** (score 30, signal S3 only) — receipt + tx link
+2. click 5 → **REFUSED** — remaining budget drops under 2× the price, so
+   S2+S4 fire: `risk veto … (contract error #2) — scorer returned 80/100 (S2, S3, S4)`
+3. `npm run admin -- set-policy scripts/policy-tight.json` → next click →
+   `daily budget exceeded (contract error #7)`
+4. `stellar contract invoke --id <risk-C> … -- pause` → next click →
+   `risk scorer unavailable (contract error #1)` → `unpause`
+5. `npm run admin -- pause` → next click → `wallet paused (contract error #10)`
+   → `unpause`
+
+Reset: `npm run admin -- set-policy scripts/policy-demo.json`.
 
 ## Funding the wallet (demo setup)
 
@@ -91,11 +129,13 @@ stellar contract invoke --id <usdc-C> --network testnet --source-account merchan
 
 ## Policy (set at construction, `scripts/policy.json`)
 
-- `daily_budget`: **300 000** base units (0.03 USDC = three 0.01 payments).
-  Two payments have settled (spent 200 000); the over-budget demo was run by
-  tightening the budget to 150 000 with `set_policy`
-  (`scripts/policy-tight.json`, tx `37ae282b…`) and restoring it after
-  (tx `691b121c…`)
+- `daily_budget`: deployed at **300 000** base units (0.03 USDC = three 0.01
+  payments). The over-budget demo was run by tightening to 150 000
+  (`scripts/policy-tight.json`, tx `37ae282b…`) and restoring (tx `691b121c…`).
+  **Currently live: `scripts/policy-demo.json` — budget 1 000 000, threshold 70**
+  (tx `355bd31f…`), so the first UI click settles and the refusals are reachable
+  by clicking through the demo arc below; five payments have settled
+  (`spent_in_window` 500 000)
 - `window_secs`: **86 400** (rolling 24 h)
 - `risk_threshold`: **70** (verdict ≥ 70 vetoes)
 - `token_allowlist`: testnet USDC only
@@ -146,3 +186,10 @@ stellar contract invoke --id <wallet-C> --network testnet --source-account deplo
 - Hand-built `ScVal` maps must have their keys in **lexical order** — the host
   rejects an unsorted `ScMap` with `Error(Object, InvalidInput)` (the CLI's
   spec-driven parser sorts them for you; `admin-cli.ts` sorts explicitly).
+- **Never pipe `npm run admin` through `Select-String`** — with that pipe the
+  command exits 1 with no output at all; `Out-String` (or no pipe) works. The
+  same applies to other `npm run … | Select-String` pipelines in this repo.
+- The Soroban RPC's `GET /accounts/<G…>` intermittently answers 404 while
+  Horizon still has the account (transient; retry). It surfaces as
+  `[fibber/admin] Account not found: G…` — check Horizon before assuming an
+  account is gone.
