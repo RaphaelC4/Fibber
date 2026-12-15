@@ -96,7 +96,7 @@ sign for it).
 
 | # | scenario | outcome |
 | - | -------- | ------- |
-| 1 | allowed payment | **PAID** + receipt, balances verified on-chain ([`374232c1…`](https://stellar.expert/explorer/testnet/tx/374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc), [`44af50ea…`](https://stellar.expert/explorer/testnet/tx/44af50eac71d2557c1e055b17456aa583d39416400f4bd7e5a2a74463a7de702) from the UI) |
+| 1 | allowed payment | **PAID** + receipt, balances verified on-chain ([`374232c1…`](https://stellar.expert/explorer/testnet/tx/374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc), [`44af50ea…`](https://stellar.expert/explorer/testnet/tx/44af50eac71d2557c1e055b17456aa583d39416400f4bd7e5a2a74463a7de702) from the UI), plus four verified demo-arc settlements (payments 6–9) |
 | 2 | scorer veto (80 ≥ 70) | REFUSED, no funds moved — `risk veto … (contract error #2) — scorer returned 80/100 (S2, S3, S4)` |
 | 3 | over daily budget | REFUSED — `daily budget exceeded … (contract error #7)` |
 | 4 | scorer paused | REFUSED — `risk scorer unavailable … (contract error #1)` (fail-closed) |
@@ -110,10 +110,13 @@ sign for it).
 test that asserts the *refusal* with the exact error code — acceptance alone
 proves nothing.
 
-**Demo arc for judges** (one page, four clicks): payments 1–4 settle (score
-30 → ALLOW), click 5 hits the scorer veto (remaining budget shrinks → S2+S4
-fire → 80 ≥ 70). Then the documented `set-policy` / `pause` flips reach
-scenarios 3–5. Reset: `npm run admin -- set-policy scripts/policy-demo.json`.
+**Demo arc for judges** (one page; verified end-to-end on testnet 2026-12-15):
+from a fresh 24 h budget window, clicks 1–4 settle (scores 0–30, always below
+70), click 5 hits the scorer veto (remaining budget drops to 1× the price →
+S2+S4 fire → 80 ≥ 70), and the documented `set-policy` / `pause` flips reach
+the over-budget (#7), scorer-paused (#1) and wallet-paused (#10) refusals.
+Reset: `npm run admin -- set-policy scripts/policy-demo.json` — or wait:
+payments roll out of the window after 24 h.
 
 ## What's real, what's not (honest status)
 

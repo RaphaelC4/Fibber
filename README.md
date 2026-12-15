@@ -140,7 +140,7 @@ server's mapper extracts the wallet's real error code and the scorer's verdict).
 
 | # | scenario | outcome | exact reason / evidence |
 | - | -------- | ------- | ----------------------- |
-| 1 | allowed payment (0.01 USDC) | **PAID** + receipt | tx [`374232c1…`](https://stellar.expert/explorer/testnet/tx/374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc), also [`d02d6465…`](https://stellar.expert/explorer/testnet/tx/d02d646519f145d9d01f7ebb39d5c5fb0ffd9802917a9c24d01d1edf27d37420), [`44af50ea…`](https://stellar.expert/explorer/testnet/tx/44af50eac71d2557c1e055b17456aa583d39416400f4bd7e5a2a74463a7de702) (from the UI button) — balances verified on-chain |
+| 1 | allowed payment (0.01 USDC) | **PAID** + receipt | tx [`374232c1…`](https://stellar.expert/explorer/testnet/tx/374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc), also [`d02d6465…`](https://stellar.expert/explorer/testnet/tx/d02d646519f145d9d01f7ebb39d5c5fb0ffd9802917a9c24d01d1edf27d37420), [`44af50ea…`](https://stellar.expert/explorer/testnet/tx/44af50eac71d2557c1e055b17456aa583d39416400f4bd7e5a2a74463a7de702) (from the UI button), plus the four demo-arc settlements 6–9 (hashes in [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md)) — balances verified on-chain |
 | 2 | scorer veto (score ≥ 70) | REFUSED, no funds moved | `risk veto: … (contract error #2) — scorer returned 80/100 (S2, S3, S4)` |
 | 3 | over daily budget | REFUSED, no funds moved | `daily budget exceeded: … (contract error #7)` (budget tightened to 150 000 vs spent 200 000, then restored) |
 | 4 | scorer paused | REFUSED, no funds moved | `risk scorer unavailable: … (contract error #1)` — preview showed *NO VERDICT: the scorer is paused, so the wallet fails closed* |
@@ -234,7 +234,7 @@ fibber/
 ├── scripts/
 │   ├── DEPLOYMENT.md        # identities, contract IDs, ALL tx hashes, recipes
 │   ├── policy.json          # deployed policy (budget 300000)
-│   ├── policy-demo.json     # live demo policy (budget 1000000)
+│   ├── policy-demo.json     # live demo policy (budget 500000)
 │   └── policy-tight.json    # over-budget demo (budget 150000)
 ├── contracts/
 │   ├── fibber-account/      # the smart wallet + gate (errors 1–11)
