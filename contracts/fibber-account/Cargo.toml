@@ -16,3 +16,6 @@ soroban-sdk = { workspace = true }
 soroban-sdk = { workspace = true, features = ["testutils"] }
 ed25519-dalek = "1.0.1"
 rand = "0.7.3"
+# Linked as rlib into the test binary so integration tests run the REAL
+# scorer beside the wallet (exports are wasm-gated — no symbol clashes).
+fibber-risk = { path = "../fibber-risk" }

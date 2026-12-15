@@ -26,11 +26,14 @@ use soroban_sdk::xdr::{
     Uint256, VecM, WriteXdr,
 };
 use soroban_sdk::{
-    contract, contractimpl, contracttype, testutils::Ledger as _, vec, Address, Bytes, BytesN,
-    Env, IntoVal, TryFromVal, Val,
+    contract, contractimpl, contracttype, symbol_short, testutils::Ledger as _, vec, Address,
+    Bytes, BytesN, Env, IntoVal, TryFromVal, Val, Vec,
 };
 
 use crate::{Error, FibberAccount, FibberAccountClient, Policy};
+// The REAL scorer — linked as rlib so these tests prove the wallet and the
+// production fibber-risk contract together, not a stand-in.
+use fibber_risk::{FibberRisk, FibberRiskClient, Verdict};
 
 const BUDGET: i128 = 1000;
 const WINDOW: u32 = 86_400;
@@ -65,7 +68,9 @@ enum MockData {
 }
 
 /// Test-only stand-in for the real fibber-risk contract: constructor-fixed
-/// verdict, same `score(amount)` entry point. NOT the production scorer.
+/// verdict, same 4-arg `score(amount, recipient, remaining, window)` entry
+/// point. NOT the production scorer — the real pair is proven in the
+/// integration tests below.
 #[contract]
 pub struct MockScorer;
 
@@ -75,8 +80,12 @@ impl MockScorer {
         env.storage().instance().set(&MockData::Score, &score);
     }
 
-    pub fn score(env: Env, _amount: i128) -> u32 {
-        env.storage().instance().get(&MockData::Score).unwrap_or(0)
+    pub fn score(env: Env, _amount: i128, _recipient: Option<Address>, _remaining: i128, _window: u32) -> crate::Verdict {
+        let score: u32 = env.storage().instance().get(&MockData::Score).unwrap_or(0);
+        crate::Verdict {
+            score,
+            reasons: Vec::new(&env),
+        }
     }
 }
 
@@ -87,7 +96,7 @@ pub struct BrokenScorer;
 
 #[contractimpl]
 impl BrokenScorer {
-    pub fn score(_env: Env, _amount: i128) -> u32 {
+    pub fn score(_env: Env, _amount: i128, _recipient: Option<Address>, _remaining: i128, _window: u32) -> crate::Verdict {
         panic!("scorer unavailable");
     }
 }
@@ -260,6 +269,40 @@ fn signed_entry(
     invocation: SorobanAuthorizedInvocation,
 ) -> SorobanAuthorizationEntry {
     entry_with(e, account, delegate, delegate, nonce, invocation)
+}
+
+/// An auth entry for a PLAIN account (no delegates): root address is the
+/// G-account itself and the signature is the host's account-signer format
+/// (`Vec[AccountSig]`). Used for the scorer's admin calls (owner key on
+/// the risk contract) — a different nonce space from wallet-root entries.
+fn plain_signed_entry(
+    e: &Env,
+    signer: &Keypair,
+    account: &Address,
+    nonce: i64,
+    invocation: SorobanAuthorizedInvocation,
+) -> SorobanAuthorizationEntry {
+    let payload = auth_payload(e, account, nonce, &invocation);
+    let signature = signer.sign(&payload.to_array()).to_bytes();
+    let sig_val = to_scval(
+        e,
+        vec![
+            e,
+            AccountSig {
+                public_key: BytesN::from_array(e, &signer.public.to_bytes()),
+                signature: BytesN::from_array(e, &signature),
+            }
+        ],
+    );
+    SorobanAuthorizationEntry {
+        credentials: SorobanCredentials::AddressV2(SorobanAddressCredentials {
+            address: account.clone().try_into().unwrap(),
+            nonce,
+            signature_expiration_ledger: EXP,
+            signature: sig_val,
+        }),
+        root_invocation: invocation,
+    }
 }
 
 fn transfer_invocation(
@@ -806,4 +849,154 @@ fn admin_without_authorization_is_rejected() {
             .daily_budget,
         BUDGET
     );
+}
+
+// ---------------------------------------------------------------------------
+// Real scorer integration — the wallet + the production fibber-risk
+// contract linked into one test binary (SPEC §7 deploy order, §8 tests
+// 9–10, demo scenarios 4–5).
+// ---------------------------------------------------------------------------
+
+/// Production deploy order: wallet first (placeholder scorer), then the
+/// real `FibberRisk(owner, wallet)`, then owner-signed `set_scorer` — the
+/// one late binding that makes the two contracts reference each other.
+fn setup_real_scorer(e: &Env) -> (Fix, Address) {
+    let placeholder = e.register(MockScorer, (50u32,));
+    let f = setup_with_scorer(e, placeholder);
+    let risk = e.register(FibberRisk, (f.owner.clone(), f.account.clone()));
+    let inv = admin_invocation(e, &f.account, "set_scorer", std::vec![to_scval(e, risk.clone())]);
+    e.set_auths(&[signed_entry(e, &f.account, &f.owner_key, 1, inv)]);
+    FibberAccountClient::new(e, &f.account)
+        .try_set_scorer(&risk)
+        .unwrap()
+        .unwrap();
+    (f, risk)
+}
+
+/// The UI verdict card: what the gate would decide right now (no writes,
+/// no auth). `remaining` is the wallet's remaining daily budget.
+fn preview(e: &Env, risk: &Address, amount: i128, recipient: &Address, remaining: i128) -> Verdict {
+    FibberRiskClient::new(e, risk)
+        .try_preview(&amount, &Some(recipient.clone()), &remaining, &WINDOW)
+        .unwrap()
+        .unwrap()
+}
+
+/// Demo scenario 4 / SPEC §8: a first-time recipient at 95% of the daily
+/// budget scores 90 (S1 40 + S2 30 + S4 20) ≥ threshold 70 — the REAL
+/// scorer vetoes. The budget itself is fine (950 ≤ 1000), so the refusal
+/// proves the risk gate did it. Nothing is spent, and the vetoed attempt
+/// leaves no phantom history (SPEC §4).
+#[test]
+fn real_scorer_vetoes_first_time_near_limit() {
+    let e = Env::default();
+    let (f, risk) = setup_real_scorer(&e);
+    let rc = FibberRiskClient::new(&e, &risk);
+
+    // The verdict card shows the computation BEFORE the attempt.
+    let v = preview(&e, &risk, 950, &f.recipient, BUDGET);
+    assert_eq!(v.score, 90);
+    assert_eq!(v.reasons.len(), 3);
+    assert_eq!(v.reasons.get(0).unwrap(), symbol_short!("S1"));
+    assert_eq!(v.reasons.get(1).unwrap(), symbol_short!("S2"));
+    assert_eq!(v.reasons.get(2).unwrap(), symbol_short!("S4"));
+
+    let inv = transfer_invocation(&e, &f.token, &f.account, &f.recipient, 950);
+    e.set_auths(&[signed_entry(&e, &f.account, &f.agent_key, 2, inv)]);
+    let res = MockTokenClient::new(&e, &f.token).try_transfer(&f.account, &f.recipient, &950);
+    assert!(res.is_err(), "score 90 >= threshold 70 must be vetoed");
+    assert_check_auth_error(&e, Error::RiskVetoed);
+    assert_eq!(FibberAccountClient::new(&e, &f.account).spent_in_window(), 0);
+    // The vetoed transaction committed nothing — no phantom velocity.
+    assert_eq!(rc.payments_in_window(&WINDOW), 0);
+    assert!(!rc.was_seen(&f.recipient));
+}
+
+/// The scorer records what it allows, and the record changes the next
+/// verdict: first payment 40 (S1), repeat 0, third 30 (S3 velocity) —
+/// all below threshold, all settled, budget consumed exactly.
+#[test]
+fn real_scorer_records_and_allows_repeat_recipient() {
+    let e = Env::default();
+    let (f, risk) = setup_real_scorer(&e);
+    let rc = FibberRiskClient::new(&e, &risk);
+    let acct = FibberAccountClient::new(&e, &f.account);
+
+    // Payment 1: first-time recipient → 40 (S1 only) < 70 → allowed.
+    let v = preview(&e, &risk, 100, &f.recipient, 1000);
+    assert_eq!(v.score, 40);
+    let inv = transfer_invocation(&e, &f.token, &f.account, &f.recipient, 100);
+    e.set_auths(&[signed_entry(&e, &f.account, &f.agent_key, 2, inv)]);
+    MockTokenClient::new(&e, &f.token)
+        .try_transfer(&f.account, &f.recipient, &100)
+        .unwrap()
+        .unwrap();
+    assert_eq!(acct.spent_in_window(), 100);
+    assert!(rc.was_seen(&f.recipient));
+    assert_eq!(rc.payments_in_window(&WINDOW), 1);
+
+    // Payment 2: recipient seen, small vs remaining → 0 → allowed.
+    let v = preview(&e, &risk, 100, &f.recipient, 900);
+    assert_eq!(v.score, 0);
+    let inv = transfer_invocation(&e, &f.token, &f.account, &f.recipient, 100);
+    e.set_auths(&[signed_entry(&e, &f.account, &f.agent_key, 3, inv)]);
+    MockTokenClient::new(&e, &f.token)
+        .try_transfer(&f.account, &f.recipient, &100)
+        .unwrap()
+        .unwrap();
+    assert_eq!(acct.spent_in_window(), 200);
+    assert_eq!(rc.payments_in_window(&WINDOW), 2);
+
+    // Payment 3: 3rd in the window → S3 velocity (30) < 70 → allowed.
+    let v = preview(&e, &risk, 100, &f.recipient, 800);
+    assert_eq!(v.score, 30);
+    assert_eq!(v.reasons.len(), 1);
+    assert_eq!(v.reasons.get(0).unwrap(), symbol_short!("S3"));
+    let inv = transfer_invocation(&e, &f.token, &f.account, &f.recipient, 100);
+    e.set_auths(&[signed_entry(&e, &f.account, &f.agent_key, 4, inv)]);
+    MockTokenClient::new(&e, &f.token)
+        .try_transfer(&f.account, &f.recipient, &100)
+        .unwrap()
+        .unwrap();
+    assert_eq!(acct.spent_in_window(), 300);
+    assert_eq!(rc.payments_in_window(&WINDOW), 3);
+}
+
+/// SPEC §8 test 10 / demo scenario 5: the owner pauses the scorer (admin
+/// key, plain account signature on the risk contract) — every payment
+/// then fails closed with ScorerUnavailable, nothing is spent, and
+/// unpausing restores the gate.
+#[test]
+fn real_scorer_paused_fails_closed() {
+    let e = Env::default();
+    let (f, risk) = setup_real_scorer(&e);
+    let rc = FibberRiskClient::new(&e, &risk);
+
+    // Owner pauses the scorer — a plain signed entry, root = owner G-key.
+    let inv = admin_invocation(&e, &risk, "pause", std::vec![]);
+    e.set_auths(&[plain_signed_entry(&e, &f.owner_key, &f.owner, 1, inv)]);
+    rc.try_pause().unwrap().unwrap();
+    assert!(rc.is_paused());
+
+    // Agent's payment: refused fail-closed, budget untouched.
+    let inv = transfer_invocation(&e, &f.token, &f.account, &f.recipient, 100);
+    e.set_auths(&[signed_entry(&e, &f.account, &f.agent_key, 2, inv)]);
+    let res = MockTokenClient::new(&e, &f.token).try_transfer(&f.account, &f.recipient, &100);
+    assert!(res.is_err(), "paused scorer must fail closed");
+    assert_check_auth_error(&e, Error::ScorerUnavailable);
+    assert_eq!(FibberAccountClient::new(&e, &f.account).spent_in_window(), 0);
+
+    // Unpause (owner nonce 2, owner-root space) → the same payment passes.
+    let inv = admin_invocation(&e, &risk, "unpause", std::vec![]);
+    e.set_auths(&[plain_signed_entry(&e, &f.owner_key, &f.owner, 2, inv)]);
+    rc.try_unpause().unwrap().unwrap();
+    assert!(!rc.is_paused());
+
+    let inv = transfer_invocation(&e, &f.token, &f.account, &f.recipient, 100);
+    e.set_auths(&[signed_entry(&e, &f.account, &f.agent_key, 3, inv)]);
+    MockTokenClient::new(&e, &f.token)
+        .try_transfer(&f.account, &f.recipient, &100)
+        .unwrap()
+        .unwrap();
+    assert_eq!(FibberAccountClient::new(&e, &f.account).spent_in_window(), 100);
 }

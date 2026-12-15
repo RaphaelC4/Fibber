@@ -6,7 +6,9 @@ publish = false
 rust-version = "1.92.0"
 
 [lib]
-crate-type = ["cdylib"]
+# rlib so fibber-account's tests can link the REAL scorer into one test
+# binary (exports are wasm-gated by the SDK, so no symbol collisions).
+crate-type = ["cdylib", "rlib"]
 doctest = false
 
 [dependencies]
@@ -14,3 +16,5 @@ soroban-sdk = { workspace = true }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+ed25519-dalek = "1.0.1"
+rand = "0.7.3"

@@ -809,6 +809,7 @@ name = "fibber-account"
 version = "0.1.0"
 dependencies = [
  "ed25519-dalek 1.0.1",
+ "fibber-risk",
  "rand 0.7.3",
  "soroban-sdk",
 ]
@@ -817,6 +818,8 @@ dependencies = [
 name = "fibber-risk"
 version = "0.1.0"
 dependencies = [
+ "ed25519-dalek 1.0.1",
+ "rand 0.7.3",
  "soroban-sdk",
 ]
 

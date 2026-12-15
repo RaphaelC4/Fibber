@@ -289,3 +289,32 @@ implement the header dance fully per spec.
 | Don't call a threshold rule "AI" | Labeled rule-based everywhere |
 | No scope creep (tokens/chains/dashboards) | F7 |
 | Don't present mocked scoring as live | Honest labels; spike's fixed-score stub replaced by real rule contract before submission |
+
+### Amendment — Dec 15: real scorer landed (milestone pulled forward)
+
+The Dec 18–19 scorer milestone was completed on Dec 15, so the plan of
+record changed as follows:
+
+- `fibber-risk` is no longer a spike stub. It is the rule-based scorer of
+  §5: signals S1–S4, weights on the contract (`set_weights`), `pause` /
+  `unpause` (admin = owner key, plain account signature), rolling
+  `History` (never pruned), read-only `preview` (identical computation —
+  the UI verdict card), plus views `get_weights`, `is_paused`,
+  `payments_in_window`, `was_seen`.
+- `score(amount, recipient, remaining, window_secs)` takes 4 args (was 1):
+  `remaining` lets S2/S4 compare against the wallet's actual remaining
+  budget, `window_secs` drives S3. It `require_auth`s the wallet first —
+  the host grants that to the *direct invoker contract*, so only the
+  wallet's `__check_auth` can record history, and a vetoed/failed tx
+  rolls the write back (no phantom velocity, §4).
+- The wallet's gate now calls the 4-arg `score`, decodes `Verdict
+  {score, reasons}`, and tracks `remaining` down per payment context so a
+  multi-transfer entry is scored against what is actually left.
+- Account tests now link the REAL scorer (dev-dependency, rlib) — the
+  spike's fixed-score `MockScorer` remains only for old fixtures and is
+  labeled test-only. Three integration tests cover demo scenarios 4 and 5:
+  first-time near-limit veto (score 90 ≥ 70, history untouched after the
+  veto), record-and-allow repeat recipient (40 → 0 → 30 velocity), and
+  paused scorer ⇒ `ScorerUnavailable` ⇒ unpause ⇒ works (§8 test 10).
+- **SPEC §8 is now 16/16.** Workspace tests 28/28 green; wasm builds
+  `fibber_account.wasm` 13847 B, `fibber_risk.wasm` 7442 B.

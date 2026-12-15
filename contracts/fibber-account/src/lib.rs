@@ -94,6 +94,24 @@ pub struct SpendEntry {
     pub amount: i128,
 }
 
+/// A parsed payment context carried into the risk gate. Local to
+/// `__check_auth` — never stored (the wallet records only the budget sum).
+#[contracttype]
+#[derive(Clone)]
+pub struct PaymentCtx {
+    pub amount: i128,
+    pub recipient: Option<Address>,
+}
+
+/// The scorer's verdict (mirrors `fibber_risk::Verdict` field-for-field —
+/// the account only reads `score` and `reasons`).
+#[contracttype]
+#[derive(Clone)]
+pub struct Verdict {
+    pub score: u32,
+    pub reasons: Vec<Symbol>,
+}
+
 #[contracttype]
 enum DataKey {
     Owner,
@@ -253,7 +271,7 @@ impl CustomAccountInterface for FibberAccount {
         let policy: Policy = env.storage().instance().get(&DataKey::Policy).unwrap();
 
         // ---- 4. Scope + policy extraction per context --------------------
-        let mut payment_amounts: Vec<i128> = Vec::new(&env);
+        let mut payments: Vec<PaymentCtx> = Vec::new(&env);
         let mut agent_total: i128 = 0;
 
         for context in auth_contexts.iter() {
@@ -287,36 +305,50 @@ impl CustomAccountInterface for FibberAccount {
                 if !policy.token_allowlist.contains(&ctx.contract) {
                     return Err(Error::TokenNotAllowlisted);
                 }
-                let recipient = recipient.ok_or(Error::AgentScopeExceeded)?;
+                let recipient = recipient.clone().ok_or(Error::AgentScopeExceeded)?;
                 if !policy.recipient_allowlist.contains(&recipient) {
                     return Err(Error::RecipientNotAllowlisted);
                 }
                 agent_total = agent_total.saturating_add(amount);
             }
 
-            payment_amounts.push_back(amount);
+            payments.push_back(PaymentCtx { amount, recipient });
         }
 
-        // ---- 5. Budget (agent only): cheap local rule first. -------------
-        if !is_owner && agent_total > 0 {
-            check_budget(&env, agent_total, &policy)?;
+        // ---- 5. Budget (agent only): cheap local rule first, computed
+        // once — the risk gate below reuses it as the scorer's `remaining`.
+        let (_, live_sum) = live_spend(&env, policy.window_secs);
+        if !is_owner && agent_total > 0
+            && live_sum.saturating_add(agent_total) > policy.daily_budget
+        {
+            return Err(Error::DailyBudgetExceeded);
         }
 
-        // ---- 6. Risk gate: EVERY payment, both roles, via the *separate*
-        // scorer contract. Unreachable scorer => refuse (fail-closed). ----
+        // ---- 6. Risk gate: EVERY payment context, both roles, via the
+        // *separate* scorer contract. Unreachable/paused scorer => refuse
+        // (fail-closed). `remaining` shrinks per payment so a multi-transfer
+        // entry is scored against what is actually left after each part.
         let scorer: Address = env.storage().instance().get(&DataKey::Scorer).unwrap();
-        for amount in payment_amounts.iter() {
-            let score: u32 = match env.try_invoke_contract::<u32, Error>(
+        let mut remaining = policy.daily_budget.saturating_sub(live_sum);
+        for payment in payments.iter() {
+            let verdict: Verdict = match env.try_invoke_contract::<Verdict, Error>(
                 &scorer,
                 &symbol_short!("score"),
-                Vec::from_array(&env, [amount.into_val(&env)]),
+                Vec::from_array(&env, [
+                    payment.amount.into_val(&env),
+                    payment.recipient.clone().into_val(&env),
+                    remaining.into_val(&env),
+                    policy.window_secs.into_val(&env),
+                ]),
             ) {
-                Ok(Ok(score)) => score,
+                Ok(Ok(verdict)) => verdict,
+                // Unreachable, errored, or paused scorer: fail closed.
                 _ => return Err(Error::ScorerUnavailable),
             };
-            if score >= policy.risk_threshold {
+            if verdict.score >= policy.risk_threshold {
                 return Err(Error::RiskVetoed);
             }
+            remaining = remaining.saturating_sub(payment.amount);
         }
 
         // ---- 7. Record the spend (agent only), last, so a refused or
@@ -400,15 +432,6 @@ fn live_spend(env: &Env, window_secs: u32) -> (Vec<SpendEntry>, i128) {
         }
     }
     (live, sum)
-}
-
-/// Read-only budget check (agent payments, before the risk gate).
-fn check_budget(env: &Env, total: i128, policy: &Policy) -> Result<(), Error> {
-    let (_, sum) = live_spend(env, policy.window_secs);
-    if sum.saturating_add(total) > policy.daily_budget {
-        return Err(Error::DailyBudgetExceeded);
-    }
-    Ok(())
 }
 
 /// Persist the spend, pruned to the live window. Re-checks the budget so
