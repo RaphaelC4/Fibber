@@ -36,20 +36,68 @@ recipient (contract error #9)`. Restore the env line afterwards. This gives the
 
 ---
 
-## Creative direction (one paragraph)
+## Direction — from two measured reference studies
 
-**Pacing:** slow and typographic through 1–2 (hold each title a full beat),
-one real-time click on 3 so the mechanics are legible, a hard cut into 4 with
-the score counting up and then a *hold* on the refusal — that pause is the
-film's peak — rapid stat cards on 5, calm and static on 6 so the command is
-readable. **Transitions:** one signature move repeated — the **verdict
-instrument** (score numeral + gauge) slides/wipes between every frame, so the
-gauge is the film's spine; everything else cuts hard. **Tropes:** the yellow
-CTA button and the LED status pill recur as the two objects that mean "the
-gate is live", and alternating frame contrast (type-heavy ↔ UI-heavy, dark ↔
-rose) resets attention every beat. Type is the product's own system sans with
-aggressive negative tracking; colour is the product's own abyss + yellow —
-nothing decorative that isn't already in the console.
+Two launch films were fetched, framed (24-frame contact sheets), scene-counted
+and sound-measured. **The studies themselves (names, breakdowns, frames) live in
+the motion library outside this repo** — only the measurements we build from are
+recorded here:
+
+| | Study A (dark, product-first) | Study B (bright, problem-first) |
+| --- | --- | --- |
+| Opens on | the real product mid-task — a query typing itself in | a pile of real customer complaints, product later |
+| Cuts | **0 hard cuts in 28.7 s** (2 soft ≈ 0.7 per 10 s) | **1 hard cut in 32 s** (≈ 0.3 per 10 s) |
+| Sound | one low bed; accents only on actions — impacts on the submit, whooshes on the 2 transitions | a whoosh per section change, chimes on completions, **last 2.5 s quiet** under the end card |
+| Payoff | a document fills itself in, section by section | wordmark + URL in near-silence |
+
+**Rules taken from those numbers:**
+
+1. **Open on a hero move, not a fade-in.** Frame 1 starts with the wallet
+   address strip *decoding* into place (anticipation → fast → overshoot →
+   settle), then the title lands. Nothing fades up from black.
+2. **The cursor drives the UI.** Every click in frames 3–4 comes from a visible
+   cursor action landing on a downbeat — a button never changes state by itself.
+3. **Sound marks moves, not cuts.** There are barely any cuts: each section
+   change gets exactly one whoosh/swell, the press gets a real key sound, the
+   refusal gets one low hit — then *real silence* for "nothing signed…".
+4. **Pacing budget:** ≈ 0.8 cuts per 10 s (both refs sit under 1); every text
+   line holds ≥ 0.8 s after landing; one action on screen at a time; receipts,
+   pills and rows build **one at a time**, never as a block.
+5. **Frame contrast alternates** type-heavy ↔ UI-heavy, dark ↔ rose, so each
+   beat resets attention. Type is the product's own system sans with aggressive
+   negative tracking; colour is the product's own abyss + yellow — nothing
+   decorative that isn't already in the console. The **verdict instrument**
+   (score numeral + gauge) is the recurring spine, and the yellow CTA + LED
+   pill recur as the two objects that mean "the gate is live".
+
+### Hero move + sound cue, per beat
+
+| # | Hero move (first thing you see) | Sound cue (lands on the exact frame) |
+| - | ------------------------------- | ------------------------------------ |
+| 1 | Address strip decodes into place → title lines land with overshoot → chips stagger up | decode ticks under the strip; one soft hit as the title lands |
+| 2 | B-roll keyboard macro (darkened) → `S…` glyph punches in → the three protections strike through one by one | key-clack under the glyph; a tick per ✗; low swell as the rose wash pushes in |
+| 3 | Cursor travels to the yellow CTA → press → gate pills tick in sequence → receipt slides up, hash types in | real mouse-click on the press; three light ticks for the pills; soft chime as PAID lands |
+| 4 | Score counts 0 → 80, gauge fills to the 70 marker, then **holds** | count ticks; one low hit as the threshold is crossed; **music fully out** for "nothing signed, nothing broadcast, no fees" |
+| 5 | Stat cards flip up 3×2, numerals count as they land | a light tick per card; music lifts back in |
+| 6 | Command types at reading speed, caret blinks twice, brand dot pulses | typing under the command → hold → fade |
+
+---
+
+## B-roll (beats 1–2 only)
+
+Two clips — dark, technical, **no faces, no people-at-laptops** (that is the
+generic look this film is avoiding). Stored outside the repo with licence
+receipts:
+
+| File (in `motion-library/b-roll/`) | Use | Licence |
+| ---------------------------------- | --- | ------- |
+| `keyboard-1080p.mp4` — 9.9 s, 1920×1080, audio stripped | beat 1 underlay: backlit keyboard macro in a dark room | Pexels License — "Close Up Video of a Computer Keyboard" by Farhan Sayeed, https://www.pexels.com/video/close-up-video-of-a-computer-keyboard-5003647/ |
+| `cables-1080p.mp4` — 23.5 s, 1920×1080, audio stripped | beat 2 texture: blue-lit switch, green link LEDs | Pexels License — "Blue Colored Cables" by Dima Krivoy, https://www.pexels.com/video/blue-colored-cables-1085656/ |
+
+**Grading:** run both **dark and desaturated** (≈ −1.5 to −2 stops exposure,
+≈ 50 % saturation) *under* the type — they are texture, never full-bright
+subject. On screen ≤ 6 s each. If a clip ever competes with the console for
+attention, cut it: the film is the product, not the stock.
 
 ---
 
@@ -90,6 +138,8 @@ npm start                            # port 8787
 ### Post
 - Burn captions from the table above (they're also printed inside each frame,
   so they're always legible even muted — DoraHacks players often mute).
+- Drop the two graded B-roll clips under frames 1–2 per the B-roll section
+  (≤ 6 s each, darkened — texture only).
 - Keep total ≤ 90 s.
 - Upload → paste the URL into `SUBMISSION.md` → `DEMO_URL`.
 
@@ -131,6 +181,8 @@ layer and they're already typeset into every frame.
       `S…` is stylised art, never a real seed.
 - [ ] Music licence receipt saved (YouTube Audio Library / Pixabay / Uppbeat) —
       the video is a public submission.
+- [ ] B-roll licence receipts saved (the two Pexels page URLs in the B-roll
+      section) — free for commercial use, no attribution required, keep proof.
 
 ---
 
