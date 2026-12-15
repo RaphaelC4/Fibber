@@ -141,7 +141,7 @@ runs *before* budget, so T3 works in any state.
 | ---- | ----- | ------------ | ---------------- |
 | **T2** | 4 | demo policy · `spent 400000` (the pre-flight state) | click → **REFUSED · NO FUNDS MOVED**, `contract error #2`, score 80 — the payoff. **Record this first** |
 | **T4** | 5 | demo policy · `spent 400000` (budget still passes: 400000+100000 ≤ 500000, so the click reaches the risk gate) | scorer pause: `stellar contract invoke --id CAQDU6NRFEWHXDBL6QUE3UAMV4UQCL2LZT6DFYVEQ622L27QCT5ZSVQW --network testnet --source-account owner -- pause` (verified `is_paused` false→true→false) → click → `risk scorer unavailable` → error #1 → same command with `unpause`. **Not** `npm run admin -- pause` — that pauses the *wallet* (#10) |
-| T3 | 4b (optional) | any state — recipient gate runs before budget | Take B above: `STELLAR_RECIPIENT` swap → `contract error #9`. Restore the env line afterwards |
+| T3 | 4b (optional) | any state — recipient gate runs before budget | Take B above: `STELLAR_RECIPIENT` swap → `contract error #9`. Restore the env line afterwards. **Verified live:** swap → charge returned the exact `#9` string with `spent` still 400000 → restore |
 | **T1** | 3 | **`set-policy ../scripts/policy-wide.json` first** | click **Run agent payment** → wait for **PAID** → click the tx link → explorer shows the transaction |
 | T6 | 3 | **still widened — before the restore** | terminal `npm run agent` printing the same PAID loop, for a cutaway |
 | restore | — | — | `npm run admin -- set-policy ../scripts/policy-demo.json` → confirm `GET /api/state` reads budget 500000 / threshold 70 |
