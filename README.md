@@ -201,6 +201,9 @@ mistakable for "paid".
 
 - both contracts deployed and called live (`CAI43…`, `CAQDU6…`) — gate,
   budget window, allowlists, pause, scorer verdicts all execute on-chain
+- **deployed == repo**: `stellar contract build` from this source reproduces
+  both wasm files byte-for-byte (SHA-256 matches the uploaded hashes,
+  recorded in [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md))
 - the MPP charge rail end-to-end: challenge → credential → enforce simulation →
   broadcast → receipt, with real testnet USDC moving in scenarios 1's txs
 - **56 server tests** (refusal-first: every gate has a test that proves

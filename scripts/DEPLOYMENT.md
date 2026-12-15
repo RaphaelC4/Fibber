@@ -28,6 +28,11 @@ keys, zero value, and it is what makes the demo one command (see README).
 WASM hashes: account `6a29b11c5137d406ab0457a1717e98482bbaafe1397336fd9da1557ff6dfdd61`,
 risk `70201bdd62ad60acd6d788c60bf92765853e012640ca40478627f72de4f5c9de`.
 
+**Parity proof (2026-12-15):** rebuilding this repo from a clean checkout with
+`stellar contract build` produces both wasm files **byte-for-byte identical**
+to the hashes above (SHA-256 verified) — the code deployed on testnet *is*
+the code in this repository.
+
 ## Transaction hashes
 
 | what                                          | hash                                                            |
@@ -179,8 +184,8 @@ stellar keys generate owner    --network testnet --fund
 stellar keys generate agent    --network testnet --fund
 stellar keys generate merchant --network testnet --fund
 
-# 2. build
-cd contracts && cargo build --release --target wasm32v1-none
+# 2. build (SDK 30 rejects plain `cargo build` for wasm — needs the CLI)
+cd contracts && stellar contract build
 
 # 3. upload + deploy (scorer is a placeholder until step 4)
 stellar contract deploy --wasm target/wasm32v1-none/release/fibber_account.wasm \
