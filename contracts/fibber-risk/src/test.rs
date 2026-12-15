@@ -280,7 +280,7 @@ fn preview_caps_at_100_after_weight_tuning() {
         1,
         inv,
     )]);
-    f.client.try_set_weights(&weights).unwrap();
+    f.client.try_set_weights(&weights).unwrap().unwrap();
     assert_eq!(f.client.get_weights().s1, 60);
 
     let v = f
@@ -380,7 +380,7 @@ fn paused_scorer_refuses_score_and_preview() {
 
     let pause_inv = invocation(&e, &f.risk, "pause", std::vec![]);
     e.set_auths(&[plain_signed_entry(&e, &f.admin_key, &f.admin, 1, pause_inv)]);
-    f.client.try_pause().unwrap();
+    f.client.try_pause().unwrap().unwrap();
     assert!(f.client.is_paused());
 
     // Both entry points fail closed while paused — and `score` still
@@ -400,7 +400,7 @@ fn paused_scorer_refuses_score_and_preview() {
     // Unpause restores verdicts.
     let unpause_inv = invocation(&e, &f.risk, "unpause", std::vec![]);
     e.set_auths(&[plain_signed_entry(&e, &f.admin_key, &f.admin, 3, unpause_inv)]);
-    f.client.try_unpause().unwrap();
+    f.client.try_unpause().unwrap().unwrap();
     assert!(!f.client.is_paused());
 
     let inv = score_invocation(&e, &f.risk, 100, Some(recipient.clone()), 1000, WINDOW);
@@ -446,6 +446,6 @@ fn set_weights_requires_admin_signature() {
 
     // The admin's own signature goes through.
     e.set_auths(&[plain_signed_entry(&e, &f.admin_key, &f.admin, 2, inv)]);
-    f.client.try_set_weights(&weights).unwrap();
+    f.client.try_set_weights(&weights).unwrap().unwrap();
     assert_eq!(f.client.get_weights().s1, 1);
 }

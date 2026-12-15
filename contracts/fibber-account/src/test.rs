@@ -404,7 +404,6 @@ struct Fix {
     owner_key: Keypair,
     agent_key: Keypair,
     owner: Address,
-    agent: Address,
     token: Address,
     recipient: Address,
     account: Address,
@@ -429,7 +428,6 @@ fn setup_with_scorer(e: &Env, scorer: Address) -> Fix {
         owner_key,
         agent_key,
         owner,
-        agent,
         token,
         recipient,
         account,
@@ -474,6 +472,7 @@ fn owner_can_admin_set_policy() {
     e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 1, invocation)]);
     FibberAccountClient::new(&e, &f.account)
         .try_set_policy(&policy)
+        .unwrap()
         .unwrap();
     assert_eq!(
         FibberAccountClient::new(&e, &f.account)
@@ -491,6 +490,7 @@ fn owner_payment_passes_risk_gate() {
     e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 1, invocation)]);
     MockTokenClient::new(&e, &f.token)
         .try_transfer(&f.account, &f.recipient, &100)
+        .unwrap()
         .unwrap();
     // Owner payments bypass the budget, never the risk gate — and never
     // consume the agent's budget.
@@ -517,6 +517,7 @@ fn owner_payment_allowed_below_threshold() {
     e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 1, invocation)]);
     MockTokenClient::new(&e, &f.token)
         .try_transfer(&f.account, &f.recipient, &100)
+        .unwrap()
         .unwrap();
 }
 
@@ -599,6 +600,7 @@ fn agent_transfer_allowed() {
     e.set_auths(&[signed_entry(&e, &f.account, &f.agent_key, 1, invocation)]);
     MockTokenClient::new(&e, &f.token)
         .try_transfer(&f.account, &f.recipient, &100)
+        .unwrap()
         .unwrap();
     // The agent's spend accrues against the budget.
     assert_eq!(FibberAccountClient::new(&e, &f.account).spent_in_window(), 100);
@@ -613,6 +615,7 @@ fn agent_over_budget_is_rejected() {
     e.set_auths(&[signed_entry(&e, &f.account, &f.agent_key, 1, inv1)]);
     MockTokenClient::new(&e, &f.token)
         .try_transfer(&f.account, &f.recipient, &600)
+        .unwrap()
         .unwrap();
 
     // 600 + 500 > 1000: refused — and the first 600 stays recorded.
@@ -650,7 +653,6 @@ fn multi_transfer_entry_sums_budget() {
         owner_key,
         agent_key,
         owner,
-        agent,
         token: split,
         recipient,
         account,
@@ -671,6 +673,7 @@ fn multi_transfer_entry_sums_budget() {
     e.set_auths(&[signed_entry(&e, &f.account, &f.agent_key, 2, inv2)]);
     SplitTokenClient::new(&e, &f.token)
         .try_transfer(&f.account, &f.recipient, &500)
+        .unwrap()
         .unwrap();
     assert_eq!(FibberAccountClient::new(&e, &f.account).spent_in_window(), 1000);
 
@@ -774,7 +777,7 @@ fn paused_blocks_payments_but_not_admin() {
     // Owner pauses.
     let inv1 = admin_invocation(&e, &f.account, "pause", std::vec![]);
     e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 1, inv1)]);
-    FibberAccountClient::new(&e, &f.account).try_pause().unwrap();
+    FibberAccountClient::new(&e, &f.account).try_pause().unwrap().unwrap();
 
     // Payments refused — even the owner's.
     let inv2 = transfer_invocation(&e, &f.token, &f.account, &f.recipient, 100);
@@ -786,13 +789,14 @@ fn paused_blocks_payments_but_not_admin() {
     // Administration survives the pause: unpause works.
     let inv3 = admin_invocation(&e, &f.account, "unpause", std::vec![]);
     e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 3, inv3)]);
-    FibberAccountClient::new(&e, &f.account).try_unpause().unwrap();
+    FibberAccountClient::new(&e, &f.account).try_unpause().unwrap().unwrap();
 
     // Payments flow again.
     let inv4 = transfer_invocation(&e, &f.token, &f.account, &f.recipient, 100);
     e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 4, inv4)]);
     MockTokenClient::new(&e, &f.token)
         .try_transfer(&f.account, &f.recipient, &100)
+        .unwrap()
         .unwrap();
 }
 
@@ -811,6 +815,7 @@ fn budget_window_rollover() {
     e.set_auths(&[signed_entry(&e, &f.account, &f.agent_key, 1, inv1)]);
     MockTokenClient::new(&e, &f.token)
         .try_transfer(&f.account, &f.recipient, &BUDGET)
+        .unwrap()
         .unwrap();
 
     // One more unit is over budget...
@@ -826,6 +831,7 @@ fn budget_window_rollover() {
     e.set_auths(&[signed_entry(&e, &f.account, &f.agent_key, 3, inv3)]);
     MockTokenClient::new(&e, &f.token)
         .try_transfer(&f.account, &f.recipient, &1)
+        .unwrap()
         .unwrap();
     assert_eq!(FibberAccountClient::new(&e, &f.account).spent_in_window(), 1);
 }
