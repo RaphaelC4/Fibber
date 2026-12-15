@@ -42,9 +42,10 @@ agent registries are explicitly listed as oversaturated, so neither is the produ
 ```
 fibber-account (contract account, CustomAccountInterface)
   ├─ policy: { daily_budget, window_secs, token_allowlist, recipient_allowlist, risk_threshold }
-  ├─ signers: owner_pk (ed25519), agent address (CAP-71 delegate), scorer address
-  ├─ __check_auth: authenticate → policy check → risk gate → (delegate_auth if agent)
-  └─ admin (owner-only): set_policy, set_scorer, set_agent, pause
+  ├─ signers: owner + agent as CAP-71 delegated signers (their ed25519 keys), scorer address
+  ├─ __check_auth: role + host verify → pause → scope/allowlists → budget →
+  │                risk gate (scorer LAST) → record_spend
+  └─ admin (owner-only): set_policy, set_scorer, set_agent, set_owner, pause/unpause
 
 fibber-risk (scorer)
   ├─ score(payment) -> { score: u32 0..=100, reasons: Vec<Reason> }
@@ -173,7 +174,10 @@ Risk signals v1 (deterministic, on-chain state only — labeled **rule-based, no
 | S4 amount ≥ 90% of remaining budget (near-limit probe) | 20 |
 
 `score = min(100, Σ weights)`; threshold default 70; owner tunes weights on scorer,
-threshold on account. Reasons vector returned, emitted in the approval event.
+threshold on account. Reasons vector returned to the caller — the wallet folds
+score + reasons into its refusal diagnostic. There is deliberately **no
+approval event**: approval evidence is the MPP receipt + verified SEP-41
+`transfer` event (§4 amendment).
 Refusal tests must cover: exactly-at-threshold (refused, `>=`), one-below (allowed).
 
 ## 6. MPP integration
@@ -182,7 +186,8 @@ Server: stock `@stellar/mpp` charge server (per official charge guide) — merch
 verifies + broadcasts, no facilitator, `Store.memory()` for replay protection (v0.7).
 
 Agent client: builds the SAC transfer with `from = fibber-account` and attaches our
-custom auth entry (owner signature, or agent credentials `AddressWithDelegates`).
+custom auth entry (CAP-71 delegated credentials for either role — owner or
+agent; see §4).
 **Spike 1 (Dec 14):** determine whether `@stellar/mpp` client supports a
 contract-account payer / custom signer. If not → write a thin client against
 draft-stellar-charge-00 that speaks the same challenge/credential headers; server
