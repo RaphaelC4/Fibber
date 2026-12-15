@@ -161,7 +161,7 @@ server's mapper extracts the wallet's real error code and the scorer's verdict).
 
 ```sh
 cd server
-npm run agent                                        # click 1-4: PAID; click 5: scorer veto #2
+npm run agent                                        # fresh window: click 1-4 PAID, click 5 veto #2 (state note in DEPLOYMENT.md)
 npm run admin -- set-policy ../scripts/policy-tight.json   # next run: over-budget #7
 npm run admin -- set-policy ../scripts/policy-demo.json    # reset
 stellar contract invoke --id <scorer-C> --network testnet \
@@ -227,8 +227,11 @@ cd server && npm test && npm run typecheck   # 56/56, tsc clean
 cd contracts && cargo test                  # 30/30
 ```
 
-Every gate in the table above has a test that asserts the **refusal**, with the
-exact error code — acceptance alone proves nothing.
+Every gate in the table above has a test that asserts the **refusal** — and
+for every contract error code, with that exact code in the diagnostics. The
+one exception is `InvalidPolicy` (#11): it fires at configuration time via a
+trap, so its test pins the refusal *and* the unchanged stored policy instead
+of a diagnostic code. Acceptance alone proves nothing.
 
 ---
 

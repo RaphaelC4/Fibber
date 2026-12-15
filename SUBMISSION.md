@@ -114,8 +114,10 @@ sign for it).
 
 **Tests**: 56 server tests + 30 contract tests, all green, `tsc` clean,
 `cargo test` with **0 warnings**. Refusal-first discipline: every gate has a
-test that asserts the *refusal* with the exact error code — acceptance alone
-proves nothing.
+test that asserts the *refusal* — with the exact error code in the
+diagnostics for every contract code (the one exception, `InvalidPolicy` #11,
+fires at configuration time via a trap, so its test pins the refusal and the
+unchanged stored policy instead). Acceptance alone proves nothing.
 
 **Demo arc for judges** (one page; verified end-to-end on testnet 2026-12-15):
 from a fresh 24 h budget window, clicks 1–4 settle (scores 0–30, always below
