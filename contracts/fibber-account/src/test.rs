@@ -711,6 +711,20 @@ fn agent_recipient_not_allowlisted() {
 }
 
 #[test]
+fn negative_amount_is_refused_as_malformed() {
+    let e = Env::default();
+    let f = setup(&e, 50);
+    // MockToken::transfer calls from.require_auth() before it looks at the
+    // amount, so a negative amount reaches the wallet's gate — which must
+    // refuse it as malformed rather than let it through the budget math.
+    let invocation = transfer_invocation(&e, &f.token, &f.account, &f.recipient, -5);
+    e.set_auths(&[signed_entry(&e, &f.account, &f.agent_key, 1, invocation)]);
+    let res = MockTokenClient::new(&e, &f.token).try_transfer(&f.account, &f.recipient, &-5);
+    assert!(res.is_err(), "a negative amount must never execute");
+    assert_check_auth_error(&e, Error::MalformedPayment);
+}
+
+#[test]
 fn agent_cannot_admin() {
     let e = Env::default();
     let f = setup(&e, 50);
@@ -855,6 +869,33 @@ fn admin_without_authorization_is_rejected() {
             .daily_budget,
         BUDGET
     );
+}
+
+#[test]
+fn invalid_policy_is_refused_and_stored_policy_unchanged() {
+    let e = Env::default();
+    let f = setup(&e, 50);
+    let mut policy = FibberAccountClient::new(&e, &f.account).get_policy();
+    policy.window_secs = 0; // would silently disable the rolling budget window
+
+    // Owner auth entry present, so require_auth passes and validate_policy
+    // is what refuses: a zero window (or negative budget) is rejected at
+    // configuration time instead of shipping a policy that never enforces.
+    let invocation = admin_invocation(
+        &e,
+        &f.account,
+        "set_policy",
+        std::vec![to_scval(&e, policy.clone())],
+    );
+    e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 1, invocation)]);
+    let res = FibberAccountClient::new(&e, &f.account).try_set_policy(&policy);
+    assert!(res.is_err(), "a policy with a zero window must be refused");
+
+    // Stored policy untouched — the refusal left no partial write.
+    let stored = FibberAccountClient::new(&e, &f.account).get_policy();
+    assert_eq!(stored.window_secs, WINDOW);
+    assert_eq!(stored.daily_budget, BUDGET);
+    assert_eq!(stored.risk_threshold, THRESHOLD);
 }
 
 // ---------------------------------------------------------------------------
