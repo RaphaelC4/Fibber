@@ -1,7 +1,7 @@
 import { Address, BASE_FEE, Keypair, Operation, TransactionBuilder, nativeToScVal, rpc } from '@stellar/stellar-sdk'
 import type { xdr } from '@stellar/stellar-sdk'
 import type { Config } from './config.js'
-import { epochSeconds, mapSimulationError, sleep } from './chain.js'
+import { epochSeconds, mapSimulationFailure, sleep } from './chain.js'
 import { buildDelegateAuthEntry, contractInvocation, randomNonce } from './authentry.js'
 import { viewCall } from './views.js'
 
@@ -88,7 +88,7 @@ export async function adminInvoke(
   const simulation = await server.simulateTransaction(unsigned, undefined, 'enforce')
   if (!rpc.Api.isSimulationSuccess(simulation)) {
     const raw = rpc.Api.isSimulationError(simulation) ? simulation.error : 'simulation returned no result'
-    throw new Error(`[fibber/admin] ${call.fn} refused before broadcast: ${mapSimulationError(raw)}`)
+    throw new Error(`[fibber/admin] ${call.fn} refused before broadcast: ${mapSimulationFailure(raw, simulation, cfg.wallet)}`)
   }
 
   const prepared = rpc.assembleTransaction(unsigned, simulation).build()

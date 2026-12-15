@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { Errors } from 'mppx'
 import { Address, StrKey, nativeToScVal, xdr } from '@stellar/stellar-sdk'
-import { GATE_REASONS, RISK_REASONS, mapSimulationError } from '../src/chain.js'
+import { GATE_REASONS, RISK_REASONS, mapSimulationError, mapSimulationFailure } from '../src/chain.js'
 import { fromBaseUnits, toBaseUnits } from '../src/descriptor.js'
 import { challengeExpirySeconds, checkTransferEvents, expectedTransfer } from '../src/settle.js'
 import { inspectTransfer, requireWalletDid } from '../src/verify.js'
@@ -348,6 +348,94 @@ describe('mapSimulationError: every contract refusal becomes a human sentence', 
 
   it('falls back to the raw simulation text for anything else', () => {
     assert.match(mapSimulationError('host function trap'), /simulation refused the payment: host function trap/)
+  })
+})
+
+describe('mapSimulationFailure: the host masks the veto, diagnostics tell the truth', () => {
+  // Trimmed from a real testnet enforce-mode simulation of a vetoed payment:
+  // the RPC error string says only `Error(Auth, InvalidAction)`, while the
+  // diagnostics carry the wallet's `contract #2` and the scorer's verdict.
+  const WALLET = 'CAI43NYELRN2HZO7PVEBIJDEQ2NYBNVPVWENMDT2XKX7GUXVXZ565HZJ'
+  const RAW = 'HostError: Error(Auth, InvalidAction)'
+  const simulation = {
+    latestLedger: 6261490,
+    error: RAW,
+    events: [
+      {
+        event: {
+          contract_id: 'CAQDU6NRFEWHXDBL6QUE3UAMV4UQCL2LZT6DFYVEQ622L27QCT5ZSVQW',
+          type: 'diagnostic',
+          body: {
+            v0: {
+              topics: [{ symbol: 'fn_return' }, { symbol: 'score' }],
+              data: {
+                map: [
+                  { key: { symbol: 'reasons' }, val: { vec: [{ symbol: 'S2' }, { symbol: 'S3' }, { symbol: 'S4' }] } },
+                  { key: { symbol: 'score' }, val: { u32: 80 } },
+                ],
+              },
+            },
+          },
+        },
+      },
+      {
+        event: {
+          contract_id: WALLET,
+          type: 'diagnostic',
+          body: {
+            v0: {
+              topics: [{ symbol: 'error' }, { error: { contract: 2 } }],
+              data: { vec: [{ string: 'escalating Ok(ScErrorType::Contract) frame-exit to Err' }] },
+            },
+          },
+        },
+      },
+      {
+        event: {
+          contract_id: 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA',
+          type: 'diagnostic',
+          body: {
+            v0: {
+              topics: [{ symbol: 'error' }, { error: { auth: 'invalid_action' } }],
+              data: {
+                vec: [
+                  { string: 'failed account authentication with error' },
+                  { address: WALLET },
+                  { error: { contract: 2 } },
+                ],
+              },
+            },
+          },
+        },
+      },
+    ],
+  }
+
+  it('recovers the wallet\u2019s exact contract error from the diagnostics', () => {
+    const mapped = mapSimulationFailure(RAW, simulation, WALLET)
+    assert.match(mapped, /risk veto/)
+    assert.match(mapped, /\(contract error #2\)/)
+    assert.match(mapped, /80\/100/)
+    assert.match(mapped, /S2, S3, S4/)
+    assert.doesNotMatch(mapped, /simulation refused the payment/)
+  })
+
+  it('prefers the wallet\u2019s own error event over the host\u2019s wrap event', () => {
+    const clone = JSON.parse(JSON.stringify(simulation)) as typeof simulation
+    // The host's wrap repeats an error under its own contract id; the wallet
+    // (passed in) is the authority for which code is the refusal.
+    clone.events[2].event.body.v0.topics[1] = { error: { contract: 7 } } as never
+    const mapped = mapSimulationFailure(RAW, clone, WALLET)
+    assert.match(mapped, /risk veto/)
+    assert.doesNotMatch(mapped, /daily budget exceeded/)
+  })
+
+  it('falls back to the raw error string when there are no diagnostics', () => {
+    assert.match(mapSimulationFailure(RAW, { error: RAW }, WALLET), /simulation refused the payment/)
+    assert.match(
+      mapSimulationFailure('host invocation failed: Error(Contract, #10)', { error: 'x' }, WALLET),
+      /wallet paused/,
+    )
   })
 })
 

@@ -10,7 +10,7 @@ import {
   xdr,
 } from '@stellar/stellar-sdk'
 import type { Config } from './config.js'
-import { mapSimulationError } from './chain.js'
+import { mapSimulationFailure } from './chain.js'
 
 /**
  * Read-only contract views.
@@ -78,7 +78,7 @@ export async function viewCall(
   const sim = await server.simulateTransaction(tx)
   if (!rpc.Api.isSimulationSuccess(sim)) {
     const raw = rpc.Api.isSimulationError(sim) ? sim.error : 'simulation returned no result'
-    throw new Error(`[fibber/views] ${contract}.${fn} failed: ${mapSimulationError(raw)}`)
+    throw new Error(`[fibber/views] ${contract}.${fn} failed: ${mapSimulationFailure(raw, sim, cfg.wallet)}`)
   }
   const retval = sim.result?.retval
   if (!retval) throw new Error(`[fibber/views] ${contract}.${fn} returned no value`)

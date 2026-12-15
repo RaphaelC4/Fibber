@@ -9,7 +9,7 @@ import {
 } from '@stellar/stellar-sdk'
 import { Challenge, Credential, Receipt } from 'mppx'
 import type { Config } from './config.js'
-import { epochSeconds, mapSimulationError } from './chain.js'
+import { epochSeconds, mapSimulationFailure } from './chain.js'
 import { networkName, toBaseUnits } from './descriptor.js'
 import { buildAgentAuthEntry, randomNonce } from './authentry.js'
 import type { PolicyView, VerdictView } from './views.js'
@@ -183,7 +183,7 @@ async function createCredential(
   const simulation = await server.simulateTransaction(unsigned, undefined, 'enforce')
   if (!rpc.Api.isSimulationSuccess(simulation)) {
     const raw = rpc.Api.isSimulationError(simulation) ? simulation.error : 'simulation returned no result'
-    refuse(`the wallet refused this payment before it was signed: ${mapSimulationError(raw)}`)
+    refuse(`the wallet refused this payment before it was signed: ${mapSimulationFailure(raw, simulation, cfg.wallet)}`)
   }
 
   const prepared = rpc.assembleTransaction(unsigned, simulation).build()

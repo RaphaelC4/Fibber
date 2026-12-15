@@ -1,7 +1,7 @@
 import { Errors, Receipt, Store } from 'mppx'
 import { Address, StrKey, Transaction, rpc, scValToBigInt, xdr } from '@stellar/stellar-sdk'
 import type { Config } from './config.js'
-import { epochSeconds, mapSimulationError, sleep } from './chain.js'
+import { epochSeconds, mapSimulationFailure, sleep } from './chain.js'
 import { networkName } from './descriptor.js'
 import type { ExpectedTransfer, TransferInfo } from './verify.js'
 import { inspectTransaction, parseEnvelope, refuse } from './verify.js'
@@ -192,7 +192,7 @@ export async function checkCredential(
   const sim = await server.simulateTransaction(tx, undefined, 'enforce')
   if (!rpc.Api.isSimulationSuccess(sim)) {
     const raw = rpc.Api.isSimulationError(sim) ? sim.error : 'simulation returned no result'
-    return refuse(mapSimulationError(raw), { simulationError: raw })
+    return refuse(mapSimulationFailure(raw, sim, cfg.wallet), { simulationError: raw })
   }
   checkTransferEvents(sim.events, expected)
 

@@ -62,6 +62,98 @@ export function epochSeconds(): number {
   return Math.floor(Date.now() / 1000)
 }
 
+/** What one failed simulation really said, recovered from diagnostics. */
+export interface SimulationFailure {
+  /** The wallet's own contract error code (`Error(Contract, #n)`), if any. */
+  code?: number
+  /** Score the scorer returned in the same simulation, when it ran. */
+  score?: number
+  /** Reasons the scorer attached to that score. */
+  reasons?: string[]
+}
+
+/**
+ * Recovers the real refusal from a failed simulation's diagnostic events.
+ *
+ * The host reports a failed `__check_auth` as `Error(Auth, InvalidAction)` —
+ * the wallet's actual contract error (e.g. `#2` risk veto) only appears in
+ * the diagnostic events, both as the wallet's own `error` event and inside
+ * the host's wrap event. Without this, every in-contract refusal would show
+ * up as an opaque auth failure instead of the exact reason.
+ */
+export function failureFromEvents(simulation: unknown, wallet?: string): SimulationFailure {
+  const events = (simulation as { events?: unknown[] } | null | undefined)?.events
+  if (!Array.isArray(events)) return {}
+
+  const errors: { contractId?: string; code: number }[] = []
+  let score: number | undefined
+  let reasons: string[] | undefined
+
+  for (const entry of events) {
+    // JSON round-trip: the SDK hands back XDR-shaped objects whose JSON form
+    // is plain data (`{symbol: "error"}`, `{error: {contract: 2}}`, …).
+    let event: any
+    try {
+      event = JSON.parse(JSON.stringify(entry))
+    } catch {
+      continue
+    }
+    const contractId: string | undefined = event?.event?.contract_id ?? undefined
+    const v0 = event?.event?.body?.v0
+    const topics: any[] = Array.isArray(v0?.topics) ? v0.topics : []
+    const data = v0?.data
+
+    if (topics[0]?.symbol === 'error') {
+      const collect = (err: any) => {
+        if (err && typeof err.contract === 'number') errors.push({ contractId, code: err.contract })
+      }
+      collect(topics[1]?.error)
+      if (Array.isArray(data?.vec)) for (const item of data.vec) collect(item?.error)
+    }
+
+    if (topics[0]?.symbol === 'fn_return' && topics[1]?.symbol === 'score' && Array.isArray(data?.map)) {
+      for (const pair of data.map) {
+        if (pair?.key?.symbol === 'score' && typeof pair?.val?.u32 === 'number') score = pair.val.u32
+        if (pair?.key?.symbol === 'reasons' && Array.isArray(pair?.val?.vec))
+          reasons = pair.val.vec.map((r: any) => String(r?.symbol)).filter((s: string) => s !== 'undefined')
+      }
+    }
+  }
+
+  // The wallet's own error event is the authority; the host's wrap event
+  // repeats it. Prefer the entry emitted by the wallet itself.
+  const own = wallet ? errors.filter((e) => e.contractId === wallet) : []
+  const chosen = own.length ? own[own.length - 1] : errors.length ? errors[errors.length - 1] : undefined
+  return chosen ? { code: chosen.code, score, reasons } : { score, reasons }
+}
+
+/**
+ * Maps a failed simulation to the refusal a judge should see.
+ *
+ * Diagnostic events first (they carry the wallet's exact contract error even
+ * when the host masks it as an auth failure), then the raw error string.
+ */
+export function mapSimulationFailure(
+  raw: string,
+  simulation?: unknown,
+  wallet?: string,
+): string {
+  const failure = failureFromEvents(simulation, wallet)
+  if (failure.code !== undefined) {
+    const reason = GATE_REASONS[failure.code] ?? RISK_REASONS[failure.code]
+    if (reason) {
+      let message = `${reason} (contract error #${failure.code})`
+      if (failure.score !== undefined)
+        message += ` — scorer returned ${failure.score}/100${
+          failure.reasons?.length ? ` (${failure.reasons.join(', ')})` : ''
+        }`
+      return message
+    }
+    return `contract refused the payment with error #${failure.code}: ${raw}`
+  }
+  return mapSimulationError(raw)
+}
+
 /** Sleep helper bounded by the caller's own deadline. */
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
