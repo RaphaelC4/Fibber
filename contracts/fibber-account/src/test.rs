@@ -92,6 +92,31 @@ impl BrokenScorer {
     }
 }
 
+#[contracttype]
+enum SplitData {
+    Partner,
+}
+
+/// Test-only token whose `transfer` also forwards the same payment to a
+/// second token. One authorization entry therefore contains TWO transfer
+/// nodes (root + sub) — exactly what the budget-sum test needs (SPEC §8
+/// test 14). Forwarding models a payment split; NOT a production token.
+#[contract]
+pub struct SplitToken;
+
+#[contractimpl]
+impl SplitToken {
+    pub fn __constructor(env: Env, partner: Address) {
+        env.storage().instance().set(&SplitData::Partner, &partner);
+    }
+
+    pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
+        from.require_auth();
+        let partner: Address = env.storage().instance().get(&SplitData::Partner).unwrap();
+        MockTokenClient::new(&env, &partner).transfer(&from, &to, &amount);
+    }
+}
+
 /// The `{public_key, signature}` shape the host parses for an account
 /// delegate's signature.
 #[contracttype]
@@ -283,6 +308,39 @@ fn approve_invocation(
     }
 }
 
+/// One authorization entry containing TWO transfer nodes: the root
+/// `SplitToken.transfer` and the forwarded `partner.transfer` it executes
+/// — the shape needed to prove the budget sums an entire payment tree.
+fn split_transfer_invocation(
+    e: &Env,
+    split: &Address,
+    partner: &Address,
+    from: &Address,
+    to: &Address,
+    amount: i128,
+) -> SorobanAuthorizedInvocation {
+    let transfer_fn = |contract: &Address| InvokeContractArgs {
+        contract_address: contract.clone().try_into().unwrap(),
+        function_name: StringM::try_from("transfer").unwrap().into(),
+        args: std::vec![
+            ScVal::Address(from.clone().try_into().unwrap()),
+            ScVal::Address(to.clone().try_into().unwrap()),
+            to_scval(e, amount),
+        ]
+        .try_into()
+        .unwrap(),
+    };
+    SorobanAuthorizedInvocation {
+        function: SorobanAuthorizedFunction::ContractFn(transfer_fn(split)),
+        sub_invocations: std::vec![SorobanAuthorizedInvocation {
+            function: SorobanAuthorizedFunction::ContractFn(transfer_fn(partner)),
+            sub_invocations: VecM::default(),
+        }]
+        .try_into()
+        .unwrap(),
+    }
+}
+
 fn admin_invocation(
     _e: &Env,
     account: &Address,
@@ -407,6 +465,18 @@ fn owner_payment_vetoed_at_threshold() {
     assert_check_auth_error(&e, Error::RiskVetoed);
 }
 
+/// SPEC §8 test 8 — score == threshold-1 is the last passing boundary.
+#[test]
+fn owner_payment_allowed_below_threshold() {
+    let e = Env::default();
+    let f = setup(&e, THRESHOLD - 1); // 69 < 70
+    let invocation = transfer_invocation(&e, &f.token, &f.account, &f.recipient, 100);
+    e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 1, invocation)]);
+    MockTokenClient::new(&e, &f.token)
+        .try_transfer(&f.account, &f.recipient, &100)
+        .unwrap();
+}
+
 // ---------------------------------------------------------------------------
 // Delegate identity
 // ---------------------------------------------------------------------------
@@ -509,6 +579,64 @@ fn agent_over_budget_is_rejected() {
     assert!(res.is_err());
     assert_check_auth_error(&e, Error::DailyBudgetExceeded);
     assert_eq!(FibberAccountClient::new(&e, &f.account).spent_in_window(), 600);
+}
+
+/// SPEC §8 test 14 — ONE authorization entry carrying two transfers: the
+/// budget must sum the whole tree, count it once, and refuse when the sum
+/// exceeds the limit even though each transfer alone would fit.
+#[test]
+fn multi_transfer_entry_sums_budget() {
+    let e = Env::default();
+    let owner_key = keypair(7);
+    let agent_key = keypair(11);
+    let owner = register_stellar_account(&e, &owner_key);
+    let agent = register_stellar_account(&e, &agent_key);
+    let partner = e.register(MockToken, ());
+    let split = e.register(SplitToken, (partner.clone(),));
+    let recipient = register_stellar_account(&e, &keypair(21));
+    let policy = Policy {
+        daily_budget: BUDGET, // 1000
+        window_secs: WINDOW,
+        token_allowlist: vec![&e, split.clone(), partner.clone()],
+        recipient_allowlist: vec![&e, recipient.clone()],
+        risk_threshold: THRESHOLD,
+    };
+    let scorer = e.register(MockScorer, (50u32,));
+    let account = e.register(FibberAccount, (owner.clone(), agent.clone(), scorer, policy));
+    let f = Fix {
+        owner_key,
+        agent_key,
+        owner,
+        agent,
+        token: split,
+        recipient,
+        account,
+    };
+
+    // 600 + 600 = 1200 > 1000. A gate that looked only at the first
+    // context would pass this (600 alone fits) — the refusal proves the
+    // budget saw BOTH transfers, and nothing was recorded.
+    let inv1 = split_transfer_invocation(&e, &f.token, &partner, &f.account, &f.recipient, 600);
+    e.set_auths(&[signed_entry(&e, &f.account, &f.agent_key, 1, inv1)]);
+    let res = SplitTokenClient::new(&e, &f.token).try_transfer(&f.account, &f.recipient, &600);
+    assert!(res.is_err(), "the SUM of the entry must be what the budget sees");
+    assert_check_auth_error(&e, Error::DailyBudgetExceeded);
+    assert_eq!(FibberAccountClient::new(&e, &f.account).spent_in_window(), 0);
+
+    // 500 + 500 = 1000 == budget: allowed, and recorded ONCE as the sum.
+    let inv2 = split_transfer_invocation(&e, &f.token, &partner, &f.account, &f.recipient, 500);
+    e.set_auths(&[signed_entry(&e, &f.account, &f.agent_key, 2, inv2)]);
+    SplitTokenClient::new(&e, &f.token)
+        .try_transfer(&f.account, &f.recipient, &500)
+        .unwrap();
+    assert_eq!(FibberAccountClient::new(&e, &f.account).spent_in_window(), 1000);
+
+    // The budget is now fully consumed: one more unit is refused.
+    let inv3 = transfer_invocation(&e, &partner, &f.account, &f.recipient, 1);
+    e.set_auths(&[signed_entry(&e, &f.account, &f.agent_key, 3, inv3)]);
+    let res = MockTokenClient::new(&e, &partner).try_transfer(&f.account, &f.recipient, &1);
+    assert!(res.is_err());
+    assert_check_auth_error(&e, Error::DailyBudgetExceeded);
 }
 
 #[test]
