@@ -102,9 +102,23 @@ distinguish *gate approved* from *settled*.
 
 ### Receipts / events
 
-- Approval: committed event `payment_approved { to, amount, token, score, reasons }`.
+- Approval — **amended 2026-12-15 (pre-submission):** evidence of approval is
+  the MPP `Payment-Receipt` (carries the tx reference + timestamp) plus the
+  committed SEP-41 `transfer` event, which the server verifies event-by-event
+  (`checkTransferEvents`), with the scorer's verdict preview shown before the
+  payment. The originally planned contract event
+  `payment_approved { to, amount, token, score, reasons }` was **cut**: emitting
+  it from `__check_auth` would require redeploying the live wallet (new contract
+  ID → re-funding, re-wiring the scorer, and re-running every recorded scenario),
+  and it would prove *less* than the transfer event — "the gate passed" instead
+  of "money actually moved". Judge-facing phrasing: *accepted ≠ paid*, and the
+  receipt is what shows paid.
 - Refusal: failed tx + diagnostic error code (a refusal you can point judges at —
   broadcast one deliberately-failing tx with `--skip-preflight` so it has a hash).
+  **Done:** tx `ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5`
+  — included, FAILED on-ledger; committed diagnostics show the scorer's
+  `score 80 (S2, S3, S4)` and the wallet's `error {contract: 2}`; only the fee
+  was burned. Recipe in `scripts/DEPLOYMENT.md`.
 - Scorer history writes persist only when the tx succeeds ⇒ no phantom velocity.
 
 ## 5. Policy + risk signals
