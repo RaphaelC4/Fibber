@@ -39,11 +39,18 @@ every movement of funds requires the contract's `__check_auth` to pass.
 
 Inside `__check_auth`, in a fixed order with stable error codes:
 
-1. a **separate risk-scoring contract** must be reachable and not paused
-   (fail-closed — no scorer, no payments),
-2. its verdict must be **below the policy's threshold** (at or above → veto),
-3. then budget, token allowlist, recipient allowlist, pause, and policy
-   self-validation.
+1. a registered delegate key must be present and be the owner or the agent,
+   and the host verifies that key's signature, weight, nonce and expiry;
+2. the wallet must not be paused (payments only — administration survives);
+3. the payment must be well-formed and in scope: contract payment calls
+   only, plain `transfer` only for the agent, a non-negative amount, and an
+   allowlisted token + recipient (agent);
+4. the agent's spend must fit the daily budget for this rolling window;
+5. **last**, a separate risk-scoring contract must be reachable and not
+   paused (fail-closed — no scorer, no payments) and its verdict must be
+   **below the policy's threshold** (at or above → veto). Local checks
+   refuse first, so an over-budget payment reports the budget error even
+   when the scorer would also have vetoed.
 
 The scorer is **rule-based, not ML and not "AI"**: four deterministic signals
 computed from on-chain state only (first-time recipient +40, amount > 50% of
@@ -105,7 +112,7 @@ sign for it).
 | 7 | malformed Authorization | 402 `payment-required` challenge |
 | 8 | deliberately-failing broadcast tx | tx **FAILED** on-ledger [`ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5) with committed gate diagnostics |
 
-**Tests**: 56 server tests + 28 contract tests, all green, `tsc` clean,
+**Tests**: 56 server tests + 30 contract tests, all green, `tsc` clean,
 `cargo test` with **0 warnings**. Refusal-first discipline: every gate has a
 test that asserts the *refusal* with the exact error code — acceptance alone
 proves nothing.
@@ -141,7 +148,7 @@ npm install && npm start # http://localhost:8787
 
 Open http://localhost:8787, click **Run agent payment**, get either a
 receipt with a tx link or the exact contract refusal. Terminal loop:
-`npm run agent`. Tests: `npm test` (56) and `cd contracts && cargo test` (28).
+`npm run agent`. Tests: `npm test` (56) and `cd contracts && cargo test` (30).
 
 ## Team
 

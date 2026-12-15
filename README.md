@@ -75,22 +75,30 @@ The agent's signature is a *request*; the contract decides.
 
 ## Where the gate runs (contract, not client)
 
-`__check_auth` on the wallet contract, in this order — each step returning a
-stable error code that tests pin:
+`__check_auth` on the wallet contract, **in this exact order** — each row a
+stable error code that a test pins as a *refusal* (30 contract tests):
 
-| # | check | error |
-| - | ----- | ----- |
-| 1 | scorer reachable and not paused (fail-closed) | `ScorerUnavailable` |
-| 2 | scorer verdict `< risk_threshold` | `RiskVetoed` |
-| 3 | amount parses, positive | `MalformedPayment` |
-| 4–6 | delegate entry well-formed, known, in scope | `NoDelegatedSigners` / `UnknownDelegate` / `AgentScopeExceeded` |
-| 7 | spend this window + this payment ≤ daily budget | `DailyBudgetExceeded` |
-| 8–9 | token / recipient allowlisted | `TokenNotAllowlisted` / `RecipientNotAllowlisted` |
-| 10 | owner has not paused the wallet | `WalletPaused` |
-| 11 | stored policy self-validates | `InvalidPolicy` |
+| step | check | applies to | error |
+| ---- | ----- | ---------- | ----- |
+| 1 | at least one delegated signer is registered, and it is the owner or the agent | both roles | `InsufficientDelegates` (#4) / `UnknownDelegate` (#5) |
+| 2 | the host verifies the role key's ed25519 signature, weight, nonce and expiry over the payload | both roles | *(host refusal — the contract never sees a private key)* |
+| 3 | wallet not paused — payments only, administration survives | both roles | `Paused` (#10) |
+| 4a | agent scope: contract payment calls only, plain `transfer` only | agent only | `AgentScopeExceeded` (#6) |
+| 4b | amount parses and is non-negative | both roles | `MalformedPayment` (#3) |
+| 4c | token and recipient allowlisted | agent only | `TokenNotAllowlisted` (#8) / `RecipientNotAllowlisted` (#9) |
+| 5 | spend this window + this payment ≤ daily budget | agent only | `DailyBudgetExceeded` (#7) |
+| 6 | scorer reachable and not paused, **then** verdict `< risk_threshold` | every payment, both roles | `ScorerUnavailable` (#1) / `RiskVetoed` (#2) |
+| 7 | record the spend — last, so a refused payment never consumes budget | agent only | — |
 
-*(budget is checked before the scorer — so an over-budget payment reports #7
-even when the scorer would also have vetoed.)*
+The scorer is deliberately **last**: cheap local checks refuse first, so an
+over-budget payment reports #7 even when the scorer would also have vetoed
+(proven live), and a refused payment writes nothing anywhere — the whole
+transaction rolls back, including the scorer's history (no phantom velocity).
+
+One code is not in `__check_auth` at all: `InvalidPolicy` (#11) fires at
+**configuration time** — the constructor and `set_policy` refuse a policy with
+a zero window or negative budget, so a policy that could never enforce is
+never stored.
 
 Two facts worth pointing at:
 
@@ -196,7 +204,7 @@ mistakable for "paid".
 - the MPP charge rail end-to-end: challenge → credential → enforce simulation →
   broadcast → receipt, with real testnet USDC moving in scenarios 1's txs
 - **56 server tests** (refusal-first: every gate has a test that proves
-  *refusal*, not just acceptance) + **28 contract tests** — all green
+  *refusal*, not just acceptance) + **30 contract tests** — all green
 - the diagnostics mapper (tests use a real captured veto payload)
 
 **Not present, on purpose (scope):**
@@ -216,7 +224,7 @@ mistakable for "paid".
 
 ```sh
 cd server && npm test && npm run typecheck   # 56/56, tsc clean
-cd contracts && cargo test                  # 28/28
+cd contracts && cargo test                  # 30/30
 ```
 
 Every gate in the table above has a test that asserts the **refusal**, with the

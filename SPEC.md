@@ -58,24 +58,52 @@ token = testnet USDC SAC  CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDA
 
 ### `__check_auth` flow (the gate)
 
+As built (amended Dec 15 — the original draft below the deltas was written
+before implementation; the deltas list every deliberate change):
+
 ```
-__check_auth(payload, signature: Option<OwnerSig>, contexts)
+__check_auth(payload, signature: (), contexts)      // Signature = () — no wallet key
   1. delegates = env.custom_account().get_delegated_signers()
-  2. if delegates non-empty:            // agent path (CAP-71)
-       must be exactly [registered agent] else Err(UnknownDelegate)
-       role = Agent
-     else:                              // owner-direct path
-       signature must be Some, ed25519-verify vs owner_pk else Err(Unauthorized)
-       role = Owner
-  3. for each Context::Contract c where c.fn_name in {transfer, approve, burn}:
-       - always: risk gate — scorer.score(...) ; score >= threshold ⇒ Err(RiskVetoed)
-                 scorer call Err/panic ⇒ Err(ScorerUnavailable)   [fail-closed]
-       - if role == Agent: policy check (per §5) ⇒ Err(DailyBudgetExceeded |
-                 TokenNotAllowlisted | RecipientNotAllowlisted)
-  4. non-payment contexts: Owner ⇒ allow; Agent ⇒ Err(AgentScopeExceeded)
-     (agent cannot reach set_policy / set_scorer / set_agent / admin fns)
-  5. if role == Agent: env.custom_account().delegate_auth(&agent)   // host verifies agent sig
+       empty                                  ⇒ Err(InsufficientDelegates)
+       each must be the registered owner/agent ⇒ Err(UnknownDelegate)
+       owner wins if both keys on one entry    ⇒ role = Owner | Agent
+  2. env.custom_account().delegate_auth(&role)   // HOST verifies the role key's
+       ed25519 signature, weight, nonce, expiry over the payload;
+       failure panics ⇒ the payment is refused (contract sees no private key)
+  3. wallet paused AND a payment context        ⇒ Err(Paused)   // admin survives
+  4. per context:
+       non-contract / non-payment fn, role == Agent ⇒ Err(AgentScopeExceeded)
+       agent fn != transfer                         ⇒ Err(AgentScopeExceeded)
+       amount missing / unparseable / negative      ⇒ Err(MalformedPayment)
+       role == Agent: token not allowlisted         ⇒ Err(TokenNotAllowlisted)
+       role == Agent: recipient not allowlisted     ⇒ Err(RecipientNotAllowlisted)
+  5. role == Agent: live_spend + total <= daily_budget
+       else                                        ⇒ Err(DailyBudgetExceeded)
+  6. for each payment: scorer.score(amount, recipient, remaining, window)
+       call Err / panic ⇒ Err(ScorerUnavailable)   [fail-closed]
+       score >= threshold ⇒ Err(RiskVetoed)         // LAST: the only
+                                                   // cross-contract call
+  7. role == Agent: record_spend(total)            // last — a refused payment
+                                                   // never consumes budget
+
+Configuration time (NOT in __check_auth): validate_policy ⇒ Err(InvalidPolicy)
+  — called by __constructor and set_policy; a zero window or negative budget
+  is refused before it can ever be stored.
 ```
+
+Design deltas from the original draft (all verified live on testnet):
+
+- **No owner-direct path.** `type Signature = ()`; both roles are CAP-71
+  delegated signers, so the draft's `Option<OwnerSig>` / `Unauthorized` never
+  existed as a contract code — the host verifies the signature (step 2).
+- **Pause (#10) added** after the draft: payments refused, admin survives.
+- **Scorer moved LAST** (draft had it first): cheap local checks refuse
+  first, so an over-budget payment reports #7 even when the scorer would also
+  veto — proven live (budget + pause beat the scorer in the tx log).
+- **Budget and allowlists are agent-only**; the risk gate runs for **every**
+  payment, both roles.
+- **`record_spend` is last**, so a vetoed or refused payment rolls back
+  entirely — including the scorer's history (no phantom velocity).
 
 Verified from host source (`rs-soroban-env/soroban-env-host/src/auth.rs`):
 - L1035–1036: the authentication frame covers `__check_auth` **and any calls it
@@ -330,7 +358,10 @@ record changed as follows:
   first-time near-limit veto (score 90 ≥ 70, history untouched after the
   veto), record-and-allow repeat recipient (40 → 0 → 30 velocity), and
   paused scorer ⇒ `ScorerUnavailable` ⇒ unpause ⇒ works (§8 test 10).
-- **SPEC §8 is now 16/16.** Workspace tests 28/28 green; wasm builds
+- **SPEC §8 is now 16/16.** Workspace tests 28/28 green at the time of this
+  amendment — **30/30 now** (two later additions pin the remaining gate
+  refusals: #3 `MalformedPayment` via negative amount, #11 `InvalidPolicy`
+  via zero-window `set_policy`); wasm builds
   `fibber_account.wasm` 13847 B, `fibber_risk.wasm` 7442 B.
 
 ### Amendment — Dec 15: rail milestone pulled forward; mppx open task RESOLVED
