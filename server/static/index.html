@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fibber — risk-gated agent wallet (Stellar testnet)</title>
+<meta name="description" content="A human sets the spending policy, an agent proposes payments, and the wallet's contract decides — fail-closed. Stellar testnet demo.">
+<style>
+  :root {
+    --ink: #0a0e12;
+    --panel: #0d1319;
+    --panel-2: #0f161d;
+    --line: #1d2732;
+    --line-2: #2a3644;
+    --text: #d9e2ec;
+    --muted: #5f6f80;
+    --label: #55677a;
+    --green: #35d07f;
+    --red: #ff5d5d;
+    --amber: #f2b544;
+    --cyan: #59c2ff;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--ink); }
+  body {
+    margin: 0;
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.5;
+    background:
+      repeating-linear-gradient(0deg, transparent 0 31px, rgba(89,194,255,.025) 31px 32px),
+      repeating-linear-gradient(90deg, transparent 0 31px, rgba(89,194,255,.025) 31px 32px),
+      radial-gradient(1200px 500px at 50% -10%, #101a24 0%, var(--ink) 60%);
+    min-height: 100vh;
+  }
+  .frame { max-width: 1080px; margin: 0 auto; padding: 28px 20px 48px; }
+
+  /* ---------- header ---------- */
+  .top {
+    display: flex; flex-wrap: wrap; gap: 12px;
+    align-items: baseline; justify-content: space-between;
+    border-bottom: 1px solid var(--line-2); padding-bottom: 16px;
+  }
+  .logo {
+    font-family: var(--mono); font-size: 30px; font-weight: 700;
+    letter-spacing: .34em; color: #fff;
+  }
+  .logo .tick { color: var(--green); }
+  .tag {
+    font-family: var(--mono); font-size: 11px; letter-spacing: .18em;
+    text-transform: uppercase; color: var(--muted); margin-top: 4px;
+  }
+  .net {
+    font-family: var(--mono); font-size: 11px; letter-spacing: .14em;
+    color: var(--amber); display: flex; align-items: center; gap: 8px;
+    border: 1px solid rgba(242,181,68,.35); padding: 6px 10px;
+    background: rgba(242,181,68,.06);
+  }
+  .led {
+    width: 8px; height: 8px; border-radius: 50%; display: inline-block;
+    background: var(--amber); box-shadow: 0 0 8px var(--amber);
+  }
+  .led-green { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .led-red { background: var(--red); box-shadow: 0 0 8px var(--red); }
+  .pulse { animation: pulse 1.8s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  .lede {
+    margin: 18px 0 22px; max-width: 62em; color: #aebccb; font-size: 15.5px;
+  }
+  .lede b { color: var(--text); font-weight: 600; }
+  .lede .k {
+    font-family: var(--mono); font-size: 13.5px; color: var(--cyan);
+    background: rgba(89,194,255,.08); border: 1px solid rgba(89,194,255,.22);
+    padding: 0 5px; white-space: nowrap;
+  }
+
+  /* ---------- identity strip ---------- */
+  .ids {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
+    margin-bottom: 14px;
+  }
+  .id {
+    background: var(--panel); border: 1px solid var(--line); padding: 12px 14px;
+    cursor: copy; position: relative; overflow: hidden;
+  }
+  .id:hover { border-color: var(--line-2); }
+  .id .lbl {
+    font-family: var(--mono); font-size: 10px; letter-spacing: .18em;
+    text-transform: uppercase; color: var(--label); display: flex;
+    justify-content: space-between; align-items: center;
+  }
+  .id .lbl .role { color: var(--muted); letter-spacing: .06em; text-transform: none; font-size: 10px; }
+  .id .val {
+    font-family: var(--mono); font-size: 13px; color: var(--text);
+    margin-top: 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .id .note { font-size: 11.5px; color: var(--muted); margin-top: 5px; line-height: 1.35; }
+  .id .copied {
+    position: absolute; inset: auto 0 0 0; font-family: var(--mono); font-size: 10px;
+    letter-spacing: .16em; text-align: center; padding: 3px 0;
+    background: rgba(53,208,127,.15); color: var(--green);
+    transform: translateY(100%); transition: transform .18s ease;
+  }
+  .id.copied .copied { transform: translateY(0); }
+
+  /* ---------- panels ---------- */
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .panel {
+    background: var(--panel); border: 1px solid var(--line); padding: 18px;
+    position: relative;
+  }
+  .panel::before {
+    content: ""; position: absolute; top: 0; left: 0; width: 26px; height: 3px;
+    background: var(--line-2);
+  }
+  .panel h2 {
+    margin: 0 0 16px; font-family: var(--mono); font-size: 11px;
+    letter-spacing: .2em; text-transform: uppercase; color: var(--muted);
+    font-weight: 600; display: flex; justify-content: space-between; gap: 10px;
+  }
+  .panel h2 .src { color: var(--label); letter-spacing: .06em; text-transform: none; font-weight: 400; }
+
+  .rows { display: grid; gap: 9px; }
+  .row {
+    display: flex; justify-content: space-between; gap: 12px;
+    font-family: var(--mono); font-size: 13px;
+    border-bottom: 1px dashed rgba(42,54,68,.55); padding-bottom: 8px;
+  }
+  .row:last-child { border-bottom: 0; padding-bottom: 0; }
+  .row .k { color: var(--muted); letter-spacing: .04em; }
+  .row .v { color: var(--text); text-align: right; }
+  .row .v small { color: var(--muted); font-size: 11px; }
+  .v .u { color: var(--cyan); }
+
+  /* spend meter */
+  .meter { margin-top: 16px; }
+  .meter .cap {
+    display: flex; justify-content: space-between; font-family: var(--mono);
+    font-size: 11px; color: var(--muted); margin-bottom: 6px;
+  }
+  .track {
+    height: 14px; background: #0a1016; border: 1px solid var(--line);
+    position: relative; overflow: hidden;
+  }
+  .track .fill {
+    position: absolute; inset: 0 auto 0 0; background:
+      repeating-linear-gradient(90deg, rgba(53,208,127,.85) 0 6px, rgba(53,208,127,.55) 6px 8px);
+    transition: width .5s ease;
+  }
+  .track .fill.warn {
+    background: repeating-linear-gradient(90deg, rgba(242,181,68,.9) 0 6px, rgba(242,181,68,.6) 6px 8px);
+  }
+  .track .fill.over {
+    background: repeating-linear-gradient(90deg, rgba(255,93,93,.9) 0 6px, rgba(255,93,93,.6) 6px 8px);
+  }
+  .meter .legend {
+    font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 6px;
+  }
+
+  /* ---------- verdict instrument ---------- */
+  .score-line { display: flex; align-items: flex-end; gap: 18px; }
+  .score {
+    font-family: var(--mono); font-size: 68px; font-weight: 700; line-height: .9;
+    letter-spacing: -.05em; color: #fff;
+  }
+  .score .den { font-size: 22px; color: var(--muted); letter-spacing: 0; font-weight: 400; }
+  .badge {
+    font-family: var(--mono); font-size: 14px; font-weight: 700; letter-spacing: .18em;
+    padding: 7px 12px; border: 1px solid; margin-bottom: 6px;
+  }
+  .badge.allow { color: var(--green); border-color: rgba(53,208,127,.5); background: rgba(53,208,127,.08); }
+  .badge.veto { color: var(--red); border-color: rgba(255,93,93,.5); background: rgba(255,93,93,.08); }
+  .badge.none { color: var(--amber); border-color: rgba(242,181,68,.5); background: rgba(242,181,68,.08); }
+
+  .gauge { margin-top: 18px; position: relative; }
+  .gauge .track { height: 18px; }
+  .gauge .fill.allow { background: repeating-linear-gradient(90deg, rgba(53,208,127,.85) 0 6px, rgba(53,208,127,.55) 6px 8px); }
+  .gauge .fill.veto { background: repeating-linear-gradient(90deg, rgba(255,93,93,.85) 0 6px, rgba(255,93,93,.55) 6px 8px); }
+  .gauge .fill.none { background: repeating-linear-gradient(90deg, rgba(120,135,150,.6) 0 6px, rgba(120,135,150,.35) 6px 8px); }
+  .gauge .thr {
+    position: absolute; top: -5px; bottom: -5px; width: 2px; background: var(--amber);
+    box-shadow: 0 0 6px rgba(242,181,68,.8);
+  }
+  .gauge .thr::after {
+    content: attr(data-label); position: absolute; top: -17px; left: 50%;
+    transform: translateX(-50%); font-family: var(--mono); font-size: 10px;
+    letter-spacing: .1em; color: var(--amber); white-space: nowrap;
+  }
+  .gauge .scale {
+    display: flex; justify-content: space-between; font-family: var(--mono);
+    font-size: 10px; color: var(--label); margin-top: 5px;
+  }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 16px; }
+  .chip {
+    font-family: var(--mono); font-size: 12px; padding: 4px 9px;
+    border: 1px solid var(--line-2); color: var(--muted); background: #0b1117;
+  }
+  .chip.on { color: var(--red); border-color: rgba(255,93,93,.45); background: rgba(255,93,93,.07); }
+  .chip .w { color: var(--label); font-size: 10.5px; }
+  .why {
+    font-family: var(--mono); font-size: 11.5px; color: var(--muted);
+    margin-top: 10px; line-height: 1.6;
+  }
+  .why b { color: #93a4b6; font-weight: 600; }
+  .honest {
+    margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line-2);
+    font-size: 12px; color: var(--muted);
+  }
+  .honest b { color: var(--amber); font-weight: 600; }
+
+  /* ---------- action ---------- */
+  .action {
+    margin-top: 10px; background: var(--panel-2); border: 1px solid var(--line);
+    padding: 16px 18px; display: flex; flex-wrap: wrap; gap: 14px;
+    align-items: center; justify-content: space-between;
+  }
+  .action .info { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .action .info b { color: var(--text); font-weight: 600; }
+  #run {
+    font-family: var(--mono); font-size: 14px; font-weight: 700; letter-spacing: .16em;
+    color: #06120b; background: var(--green); border: 0; padding: 13px 26px;
+    cursor: pointer; text-transform: uppercase;
+    box-shadow: 0 0 0 1px rgba(53,208,127,.6), 0 0 22px rgba(53,208,127,.25);
+    transition: transform .06s ease, box-shadow .2s ease, background .2s ease;
+  }
+  #run:hover { box-shadow: 0 0 0 1px rgba(53,208,127,.8), 0 0 34px rgba(53,208,127,.4); }
+  #run:active { transform: translateY(1px); }
+  #run:disabled { background: #1d2b25; color: #55705f; cursor: wait; box-shadow: none; }
+  #run .sub { display: block; font-size: 10px; font-weight: 400; letter-spacing: .1em; margin-top: 3px; color: rgba(6,18,11,.7); }
+
+  /* ---------- result ---------- */
+  .result {
+    margin-top: 10px; background: var(--panel); border: 1px solid var(--line);
+    border-left-width: 4px; padding: 18px;
+  }
+  .result.paid { border-left-color: var(--green); }
+  .result.refused { border-left-color: var(--red); }
+  .result.error { border-left-color: var(--amber); }
+  .result[hidden] { display: none; }
+  .result .head {
+    display: flex; align-items: center; gap: 10px; font-family: var(--mono);
+    font-size: 15px; font-weight: 700; letter-spacing: .16em;
+  }
+  .result.paid .head { color: var(--green); }
+  .result.refused .head { color: var(--red); }
+  .result.error .head { color: var(--amber); }
+  .result .body { margin-top: 12px; }
+  .reason {
+    font-family: var(--mono); font-size: 14px; line-height: 1.6; color: #ffd9d9;
+    background: rgba(255,93,93,.06); border: 1px solid rgba(255,93,93,.25);
+    padding: 11px 13px; word-break: break-word;
+  }
+  .kv { display: grid; gap: 7px; margin-top: 12px; }
+  .kv div { display: flex; gap: 12px; font-family: var(--mono); font-size: 13px; }
+  .kv .k { color: var(--muted); min-width: 92px; }
+  .kv .v { color: var(--text); word-break: break-all; }
+  a { color: var(--cyan); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .takeaway {
+    margin-top: 13px; font-size: 13px; color: #9fb0c1; border-top: 1px dashed var(--line-2);
+    padding-top: 11px;
+  }
+  .takeaway b { color: var(--text); }
+
+  /* ---------- footer ---------- */
+  footer {
+    margin-top: 26px; border-top: 1px solid var(--line-2); padding-top: 16px;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 18px;
+    font-family: var(--mono); font-size: 12px; color: var(--muted); line-height: 1.7;
+  }
+  footer .h { color: var(--label); letter-spacing: .16em; text-transform: uppercase; font-size: 10px; margin-bottom: 6px; }
+  footer code { color: #9fb0c1; }
+
+  /* ---------- reveal ---------- */
+  .reveal { animation: rise .55s cubic-bezier(.2,.7,.3,1) both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+  .d1 { animation-delay: .04s; } .d2 { animation-delay: .10s; }
+  .d3 { animation-delay: .16s; } .d4 { animation-delay: .22s; }
+  .d5 { animation-delay: .28s; } .d6 { animation-delay: .34s; }
+  @media (prefers-reduced-motion: reduce) {
+    .reveal { animation: none; }
+    .pulse { animation: none; }
+  }
+
+  @media (max-width: 880px) {
+    .ids { grid-template-columns: repeat(2, 1fr); }
+    .grid { grid-template-columns: 1fr; }
+    footer { grid-template-columns: 1fr; }
+    .logo { font-size: 24px; letter-spacing: .26em; }
+    .score { font-size: 56px; }
+  }
+</style>
+</head>
+<body>
+<div class="frame">
+
+  <header class="top reveal d1">
+    <div>
+      <div class="logo">FIBBER<span class="tick">_</span></div>
+      <div class="tag">risk-gated agent wallet · soroban smart account · one payment rail</div>
+    </div>
+    <div class="net"><span class="led pulse"></span> STELLAR TESTNET — NO REAL FUNDS</div>
+  </header>
+
+  <p class="lede reveal d2">
+    A <b>human sets the spending policy</b> on the wallet contract. An <b>agent proposes</b> payments —
+    it holds <span class="k">only its own key</span> and can never sign for the wallet, because the wallet
+    <b>is</b> a contract. Every payment passes through <span class="k">__check_auth</span>: policy, budget,
+    allowlists and a <b>separate risk scorer</b> with fail-closed veto power — before anything is broadcast.
+  </p>
+
+  <section class="ids reveal d3" aria-label="identities" id="ids"></section>
+
+  <main class="grid">
+    <section class="panel reveal d4" aria-label="spending policy">
+      <h2>Spending policy <span class="src">owner-set · get_policy()</span></h2>
+      <div class="rows" id="policy-rows"></div>
+      <div class="meter">
+        <div class="cap"><span>SPEND THIS WINDOW</span><span id="meter-pct">—</span></div>
+        <div class="track"><div class="fill" id="meter-fill" style="width:0%"></div></div>
+        <div class="legend" id="meter-legend">reading on-chain state…</div>
+      </div>
+    </section>
+
+    <section class="panel reveal d5" aria-label="risk verdict preview">
+      <h2>Risk verdict <span class="src">scorer.preview() — same computation as the gate</span></h2>
+      <div class="score-line">
+        <div class="score" id="score">—<span class="den">/100</span></div>
+        <div class="badge none" id="badge">READING…</div>
+      </div>
+      <div class="gauge">
+        <div class="track">
+          <div class="fill none" id="gauge-fill" style="width:0%"></div>
+          <div class="thr" id="gauge-thr" data-label="threshold" style="left:70%"></div>
+        </div>
+        <div class="scale"><span>0</span><span>100</span></div>
+      </div>
+      <div class="chips" id="chips"></div>
+      <div class="why" id="why"></div>
+      <div class="honest">
+        <b>Rule-based, not AI:</b> four deterministic signals from on-chain state
+        (recipient history, remaining budget, payment velocity). Same numbers, every time.
+      </div>
+    </section>
+  </main>
+
+  <section class="action reveal d6">
+    <div class="info">
+      price <b id="price">—</b> · agent cap <b id="cap">—</b> per payment<br>
+      runs the agent client (same code path as <b>npm run agent</b>) against this server
+    </div>
+    <button id="run" type="button">Run agent payment<span class="sub">propose → gate → execute → record</span></button>
+  </section>
+
+  <section class="result" id="result" hidden aria-live="polite">
+    <div class="head" id="result-head"></div>
+    <div class="body" id="result-body"></div>
+  </section>
+
+  <footer class="reveal d6">
+    <div>
+      <div class="h">Contracts (Stellar testnet)</div>
+      <div>wallet <a id="f-wallet" target="_blank" rel="noopener"></a></div>
+      <div>scorer <a id="f-scorer" target="_blank" rel="noopener"></a></div>
+      <div>token &nbsp;<a id="f-token" target="_blank" rel="noopener"></a></div>
+    </div>
+    <div>
+      <div class="h">Run it yourself</div>
+      <div><code>cd fibber/server &amp;&amp; npm install &amp;&amp; npm start</code></div>
+      <div>agent loop: <code>npm run agent</code> · admin: <code>npm run admin</code></div>
+      <div>API: <code>GET /api/state</code> · <code>POST /api/charge</code> · <code>GET /api/paid</code> (402)</div>
+    </div>
+  </footer>
+
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const explorer = (kind, id) => `https://stellar.expert/explorer/testnet/${kind}/${id}`;
+  const shortAddr = (a) => (a.length > 12 ? a.slice(0, 6) + '…' + a.slice(-6) : a);
+  const num = (n) => Number(n).toLocaleString('en-US');
+  const usdc = (units) => (Number(units) / 1e7).toFixed(6).replace(/0+$/, '').replace(/\.$/, '.0');
+  const SIGNALS = {
+    S1: 'recipient never seen by the scorer',
+    S2: 'amount > 50% of remaining budget',
+    S3: '3rd+ payment inside the window',
+    S4: 'amount ≥ 90% of remaining budget',
+  };
+  let state = null;
+
+  async function getJSON(url, opts) {
+    const res = await fetch(url, opts);
+    const body = await res.json().catch(() => null);
+    return { status: res.status, body };
+  }
+
+  function renderIds(s) {
+    const cells = [
+      ['Wallet', shortAddr(s.wallet), 'smart contract — holds the funds, runs the gate', s.wallet],
+      ['Agent', shortAddr(s.agent), 'holds only its own key · cannot move funds alone', s.agent],
+      ['Merchant', shortAddr(s.merchant), 'the only allowlisted recipient', s.merchant],
+      ['Token', shortAddr(s.token), 'SEP-41 testnet USDC · 7 decimals', s.token],
+    ];
+    $('ids').innerHTML = cells.map(([lbl, val, note, full]) => `
+      <div class="id" data-copy="${full}" title="click to copy ${full}">
+        <div class="lbl"><span>${lbl}</span><span class="role">testnet</span></div>
+        <div class="val">${val}</div>
+        <div class="note">${note}</div>
+        <div class="copied">COPIED</div>
+      </div>`).join('');
+    document.querySelectorAll('.id').forEach((el) => el.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(el.dataset.copy); } catch {}
+      el.classList.add('copied');
+      setTimeout(() => el.classList.remove('copied'), 1100);
+    }));
+  }
+
+  function renderPolicy(s) {
+    const p = s.policy;
+    const rows = [
+      ['daily budget', `${num(p.dailyBudget)} <small>units</small> <span class="u">(${usdc(p.dailyBudget)} USDC)</span>`],
+      ['window', `${num(p.windowSecs)} s <small>rolling</small>`],
+      ['veto threshold', `score <span class="u">≥ ${p.riskThreshold}</span> refuses`],
+      ['token allowlist', p.tokenAllowlist.length ? `${p.tokenAllowlist.length} token <small>${shortAddr(p.tokenAllowlist[0])}</small>` : 'empty'],
+      ['recipient allowlist', p.recipientAllowlist.length ? `${p.recipientAllowlist.length} recipient <small>${shortAddr(p.recipientAllowlist[0])}</small>` : 'empty'],
+      ['scorer weights', `<small>S1 ${s.weights.s1} · S2 ${s.weights.s2} · S3 ${s.weights.s3} · S4 ${s.weights.s4}</small>`],
+    ];
+    $('policy-rows').innerHTML = rows.map(([k, v]) => `<div class="row"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('');
+
+    const budget = BigInt(p.dailyBudget), spent = BigInt(s.spent);
+    const pct = budget > 0n ? Number((spent * 10000n) / budget) / 100 : 0;
+    const fill = $('meter-fill');
+    fill.style.width = Math.min(100, pct) + '%';
+    fill.className = 'fill' + (pct >= 100 ? ' over' : pct >= 70 ? ' warn' : '');
+    $('meter-pct').textContent = pct.toFixed(1) + '%';
+    $('meter-legend').textContent =
+      `spent ${num(s.spent)} · remaining ${num(s.remaining)} base units (${usdc(s.remaining)} USDC left)`;
+  }
+
+  function renderVerdict(s) {
+    const p = s.policy, v = s.verdict, thr = p.riskThreshold;
+    const chips = ['S1', 'S2', 'S3', 'S4'].map((sig, i) => {
+      const w = [s.weights.s1, s.weights.s2, s.weights.s3, s.weights.s4][i];
+      const on = v && v.reasons.includes(sig);
+      return `<span class="chip ${on ? 'on' : ''}">${sig} <span class="w">+${w}</span></span>`;
+    }).join('');
+    $('chips').innerHTML = chips;
+
+    if (v === null) {
+      $('score').innerHTML = '—<span class="den">/100</span>';
+      $('badge').textContent = 'NO VERDICT';
+      $('badge').className = 'badge none';
+      $('gauge-fill').style.width = '0%';
+      $('gauge-fill').className = 'fill none';
+      $('why').innerHTML = '<b>scorer paused → wallet fails closed.</b> An unreachable scorer refuses every payment (contract error #1).';
+    } else {
+      const veto = v.score >= thr;
+      $('score').innerHTML = `${v.score}<span class="den">/100</span>`;
+      $('badge').textContent = veto ? 'WOULD VETO' : 'WOULD ALLOW';
+      $('badge').className = 'badge ' + (veto ? 'veto' : 'allow');
+      $('gauge-fill').style.width = v.score + '%';
+      $('gauge-fill').className = 'fill ' + (veto ? 'veto' : 'allow');
+      $('why').innerHTML = v.reasons.length
+        ? v.reasons.map((r) => `<b>${r}</b> ${SIGNALS[r] || ''}`).join('<br>')
+        : 'no signal fired — clean payment';
+    }
+    $('gauge-thr').style.left = thr + '%';
+    $('gauge-thr').dataset.label = `veto ≥ ${thr}`;
+  }
+
+  function renderMeta(s) {
+    $('price').textContent = `${s.price} USDC`;
+    $('cap').textContent = `${s.agentMax} USDC`;
+    $('f-wallet').href = explorer('account', s.wallet);
+    $('f-wallet').textContent = shortAddr(s.wallet);
+    $('f-token').href = explorer('contract', s.token);
+    $('f-token').textContent = shortAddr(s.token);
+    getJSON('/api/health').then(({ body }) => {
+      if (body && body.scorer) {
+        $('f-scorer').href = explorer('contract', body.scorer);
+        $('f-scorer').textContent = shortAddr(body.scorer);
+      }
+    }).catch(() => {});
+  }
+
+  async function loadState() {
+    const { status, body } = await getJSON('/api/state');
+    if (status !== 200 || !body) {
+      $('meter-legend').textContent = 'server unreachable — start it with npm start';
+      return;
+    }
+    state = body;
+    renderIds(state);
+    renderPolicy(state);
+    renderVerdict(state);
+    renderMeta(state);
+  }
+
+  function showResult(kind, head, inner) {
+    const el = $('result');
+    el.hidden = false;
+    el.className = 'result ' + kind;
+    $('result-head').innerHTML = `<span class="led ${kind === 'paid' ? 'led-green pulse' : kind === 'refused' ? 'led-red pulse' : 'pulse'}"></span>${head}`;
+    $('result-body').innerHTML = inner;
+    el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  async function run() {
+    const btn = $('run');
+    btn.disabled = true;
+    btn.firstChild.nodeValue = 'Gate running…';
+    $('result').hidden = true;
+    try {
+      const { status, body } = await getJSON('/api/charge', { method: 'POST' });
+      if (status === 409) return;
+      if (!body) throw new Error(`server answered ${status}`);
+
+      if (body.paid) {
+        const r = body.receipt || {};
+        showResult('paid', 'PAID — GATE APPROVED AND SETTLED', `
+          <div class="kv">
+            <div><span class="k">receipt</span><span class="v">${r.status || 'success'} via ${r.method || 'stellar'}</span></div>
+            <div><span class="k">reference</span><span class="v">${r.reference || body.txHash || '—'}</span></div>
+            <div><span class="k">timestamp</span><span class="v">${r.timestamp || '—'}</span></div>
+            <div><span class="k">transaction</span><span class="v">${body.txHash ? `<a href="${explorer('tx', body.txHash)}" target="_blank" rel="noopener">${body.txHash}</a>` : '—'}</span></div>
+          </div>
+          <div class="takeaway"><b>Accepted ≠ paid — this is paid.</b> The receipt proves settlement:
+          <b>__check_auth</b> ran policy, budget, allowlists and the risk scorer inside the contract
+          <b>before</b> broadcast, and the transfer event is on-chain.</div>`);
+      } else {
+        const why = body.reason || 'unknown refusal';
+        showResult('refused', 'REFUSED — NO FUNDS MOVED', `
+          <div class="reason">${why}</div>
+          <div class="kv">
+            <div><span class="k">http</span><span class="v">${body.status === 0 ? 'not sent (refused before signing)' : body.status}</span></div>
+            ${body.problem && body.problem.type ? `<div><span class="k">problem</span><span class="v">${body.problem.type}</span></div>` : ''}
+            ${body.problem && body.problem.details && body.problem.details.simulationError ? `<div><span class="k">host error</span><span class="v">${body.problem.details.simulationError}</span></div>` : ''}
+          </div>
+          <div class="takeaway"><b>The veto lives in the contract, not in this page.</b> The refusal
+          came from the wallet's <b>__check_auth</b> during an enforce-mode simulation —
+          nothing was signed, nothing was broadcast, no fees were paid.</div>`);
+      }
+    } catch (error) {
+      showResult('error', 'COULD NOT RUN', `<div class="reason">${error.message}</div>`);
+    } finally {
+      btn.disabled = false;
+      btn.firstChild.nodeValue = 'Run agent payment';
+      loadState();
+    }
+  }
+
+  $('run').addEventListener('click', run);
+  loadState();
+</script>
+</body>
+</html>

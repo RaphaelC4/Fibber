@@ -8,6 +8,7 @@ import { loadConfig } from './config.js'
 import { makeRpc } from './chain.js'
 import { makeServerMethod } from './server-method.js'
 import { toBaseUnits } from './descriptor.js'
+import { chargeResource } from './agent.js'
 import { getPolicy, getWeights, previewVerdict, spentInWindow } from './views.js'
 
 /**
@@ -20,6 +21,9 @@ import { getPolicy, getWeights, previewVerdict, spentInWindow } from './views.js
 
 /** The single resource the demo sells, priced by `DEMO_PRICE`. */
 const RESOURCE_DESCRIPTION = 'Fibber demo resource'
+
+/** One payment at a time (the demo button; the CLI has no such limit). */
+let charging = false
 
 export interface App {
   cfg: Config
@@ -70,6 +74,7 @@ export function createApp(config?: Config): App {
           ok: true,
           network: 'testnet',
           wallet: cfg.wallet,
+          scorer: cfg.scorer,
           agent: cfg.agentPublic,
           merchant: cfg.recipient,
           token: cfg.usdc,
@@ -80,6 +85,20 @@ export function createApp(config?: Config): App {
 
       if (req.method === 'GET' && path === '/api/state') {
         return json(res, 200, await readState(cfg, server))
+      }
+
+      // The demo's one-click payment: the same agent client the CLI runs
+      // (`npm run agent`), hosted here so the whole loop is one page. One
+      // payment at a time — a second click while one is in flight is a 409.
+      if (req.method === 'POST' && path === '/api/charge') {
+        if (charging) return json(res, 409, { error: 'a payment is already in flight' })
+        charging = true
+        try {
+          const result = await chargeResource(cfg, server, `http://127.0.0.1:${cfg.port}/api/paid`)
+          return json(res, 200, result)
+        } finally {
+          charging = false
+        }
       }
 
       if (req.method === 'GET' && (path === '/' || path === '/index.html')) {
@@ -159,7 +178,8 @@ async function readState(cfg: Config, server: ReturnType<typeof makeRpc>) {
 
 function json(res: http.ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'Content-Type': 'application/json' })
-  res.end(JSON.stringify(body))
+  // Contract views carry `bigint`; render them as decimal strings.
+  res.end(JSON.stringify(body, (_, value) => (typeof value === 'bigint' ? value.toString() : value)))
 }
 
 // Only start a server when executed directly, so tests can import the factory.
