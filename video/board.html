@@ -1,0 +1,572 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fibber — demo video board (6 frames · 1920×1080)</title>
+<style>
+  /* Fibber video board — tokens copied verbatim from server/static/index.html
+   * Frames are 1920×1080. Open normally to preview (auto-scaled), or append
+   * ?raw=1 for pixel-true 1:1 output when snapshotting. */
+  :root {
+    --abyss: #000710;
+    --deep: #040a14;
+    --surface: #0b111b;
+    --surface-2: #101722;
+    --carbon: #15191e;
+    --line: rgba(234, 240, 255, .13);
+    --line-soft: rgba(234, 240, 255, .07);
+    --mist: #b9bbc6;
+    --steel: #8b8d98;
+    --pewter: #6f737b;
+    --graphite: #b9bbc6;
+    --ink: #ffffff;
+    --accent: #ffd60a;
+    --allow: #34d399;
+    --veto: #fb7185;
+    --warn: #fbbf24;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --ease: cubic-bezier(.2, .7, .2, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #05070c; color: var(--graphite); font-family: var(--sans); }
+
+  .board-bar {
+    position: sticky; top: 0; z-index: 99;
+    background: #05070c; border-bottom: 1px solid var(--line);
+    padding: 14px 22px; font-size: 13px; color: var(--steel);
+    display: flex; gap: 18px; align-items: center; flex-wrap: wrap;
+  }
+  .board-bar b { color: var(--ink); letter-spacing: -.01em; }
+  .board-bar .y { color: var(--accent); }
+
+  .stage { width: 100%; overflow: hidden; margin: 0 auto; }
+  .frame {
+    width: 1920px; height: 1080px; position: relative; overflow: hidden;
+    transform-origin: top left;
+    background: var(--abyss); color: var(--graphite);
+    font-size: 24px; line-height: 1.5; letter-spacing: -.011em;
+    font-feature-settings: "calt" 0, "liga" 0;
+  }
+  .motion {
+    max-width: 1100px; margin: 10px auto 46px; padding: 0 22px;
+    font-size: 14px; color: var(--pewter); line-height: 1.6;
+  }
+  .motion b { color: var(--accent); font-weight: 600; }
+
+  /* frame furniture */
+  .pad { position: absolute; inset: 0; padding: 84px 96px; display: flex; flex-direction: column; }
+  .f-top {
+    display: flex; justify-content: space-between; align-items: center;
+    font-family: var(--mono); font-size: 21px; letter-spacing: .04em; color: var(--steel);
+  }
+  .f-brand { font-family: var(--sans); font-weight: 700; font-size: 30px; letter-spacing: -.02em; color: var(--ink); }
+  .f-brand .dot { color: var(--accent); }
+  .f-chip {
+    font-family: var(--mono); font-size: 19px; font-weight: 600;
+    padding: 9px 16px; border: 1px solid var(--line); border-radius: 6px;
+    color: var(--mist); display: inline-flex; align-items: center; gap: 10px;
+  }
+  .f-chip .led { width: 11px; height: 11px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px rgba(255,214,10,.8); }
+  .f-chip.net { color: var(--veto); border-color: rgba(251,113,133,.45); }
+  .f-chip.net .led { background: var(--veto); box-shadow: 0 0 10px rgba(251,113,133,.7); }
+
+  .cc {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    background: linear-gradient(180deg, rgba(0,7,16,0), rgba(0,7,16,.92) 45%);
+    padding: 46px 96px 40px; text-align: center;
+    font-size: 34px; font-weight: 600; letter-spacing: -.015em; color: #fff;
+  }
+  .cc .y { color: var(--accent); }
+  .cc .r { color: var(--veto); }
+
+  h1.display {
+    margin: 0; font-weight: 600; letter-spacing: -.03em; line-height: 1.04;
+    color: var(--ink); font-size: 116px;
+  }
+  h1.display .y { color: var(--accent); }
+  .kicker {
+    font-family: var(--mono); font-size: 22px; font-weight: 700;
+    letter-spacing: .22em; text-transform: uppercase; color: var(--accent);
+    margin-bottom: 30px;
+  }
+  .kicker.r { color: var(--veto); }
+  .lede { font-size: 33px; line-height: 1.5; color: var(--graphite); max-width: 1150px; margin: 34px 0 0; }
+  .lede b { color: var(--ink); font-weight: 600; }
+  .lede .k {
+    font-family: var(--mono); font-size: 27px; color: var(--accent);
+    background: rgba(255,214,10,.07); border: 1px solid rgba(255,214,10,.3);
+    border-radius: 6px; padding: 2px 10px; letter-spacing: 0; white-space: nowrap;
+  }
+
+  /* identity chips (frame 1) */
+  .ids { display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px; margin-top: auto; }
+  .id {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 24px 26px 26px;
+  }
+  .id .lbl {
+    font-size: 19px; font-weight: 600; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--steel);
+    display: flex; justify-content: space-between;
+  }
+  .id .lbl .role { color: var(--pewter); font-weight: 500; }
+  .id .val { font-family: var(--mono); font-size: 25px; color: var(--ink); margin-top: 13px; letter-spacing: 0; }
+  .id .note { font-size: 20px; color: var(--graphite); margin-top: 9px; }
+
+  /* frame 2 art */
+  .duo { display: grid; grid-template-columns: 1fr 120px 1fr; gap: 34px; align-items: center; margin-top: 46px; }
+  .art-card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 44px 46px; position: relative;
+  }
+  .art-card.bad { border-color: rgba(251,113,133,.5); background: rgba(251,113,133,.05); }
+  .art-card .cap {
+    font-family: var(--mono); font-size: 20px; font-weight: 700; letter-spacing: .18em;
+    text-transform: uppercase; color: var(--steel); margin-bottom: 26px;
+  }
+  .art-card.bad .cap { color: var(--veto); }
+  .keyglyph {
+    font-family: var(--mono); font-size: 96px; font-weight: 700; color: var(--veto);
+    letter-spacing: .02em; line-height: 1;
+  }
+  .art-card .sub { font-size: 26px; color: var(--graphite); margin-top: 22px; line-height: 1.45; }
+  .art-card .sub b { color: var(--ink); font-weight: 600; }
+  .crossed { list-style: none; margin: 0; padding: 0; }
+  .crossed li {
+    font-family: var(--mono); font-size: 30px; color: var(--steel);
+    padding: 17px 0; border-bottom: 1px solid var(--line-soft);
+    display: flex; align-items: center; gap: 18px;
+  }
+  .crossed li:last-child { border-bottom: 0; }
+  .crossed .x { color: var(--veto); font-weight: 700; font-size: 32px; }
+  .crossed .t { text-decoration: line-through; text-decoration-color: rgba(251,113,133,.7); }
+  .arrow {
+    font-family: var(--mono); font-size: 76px; color: var(--veto); text-align: center;
+    font-weight: 700;
+  }
+  .loss {
+    margin-top: 40px; font-size: 54px; font-weight: 600; letter-spacing: -.025em;
+    color: var(--ink); line-height: 1.15;
+  }
+  .loss .r { color: var(--veto); }
+
+  /* console cuts (frames 3, 4) */
+  .split { display: grid; grid-template-columns: 1fr 1.15fr; gap: 56px; align-items: start; margin-top: 44px; flex: 1; min-height: 0; }
+  .panel {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 30px 34px 34px;
+  }
+  .panel h2 {
+    margin: 0 0 20px; font-size: 20px; font-weight: 600; letter-spacing: .16em;
+    text-transform: uppercase; color: var(--ink);
+    display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding-bottom: 16px; border-bottom: 1px solid var(--line-soft);
+  }
+  .panel h2 .src { color: var(--pewter); letter-spacing: 0; text-transform: none; font-weight: 400; font-size: 19px; }
+  .rows { display: grid; }
+  .row {
+    display: flex; align-items: baseline; gap: 4px;
+    font-family: var(--mono); font-size: 23px; letter-spacing: 0;
+    padding: 13px 0; border-bottom: 1px solid var(--line-soft);
+  }
+  .row:last-child { border-bottom: 0; }
+  .row .k { color: var(--graphite); white-space: nowrap; }
+  .row .lead { flex: 1; min-width: 20px; align-self: center; border-bottom: 1px dotted rgba(234,240,255,.25); margin: 0 12px; transform: translateY(-2px); }
+  .row .v { color: var(--ink); font-weight: 500; text-align: right; }
+  .row .v small { color: var(--pewter); font-weight: 400; font-size: 19px; }
+  .row .v .u { color: var(--accent); font-weight: 700; }
+
+  .action {
+    margin-top: 26px; background: var(--surface); border: 1px solid var(--line);
+    border-top: 3px solid var(--accent); border-radius: 12px;
+    padding: 28px 32px; display: flex; align-items: center; justify-content: space-between; gap: 26px;
+  }
+  .action .price { font-size: 46px; font-weight: 600; color: var(--ink); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .action .per { font-size: 21px; color: var(--graphite); }
+  .action .hint { display: block; margin-top: 8px; font-size: 19px; color: var(--pewter); }
+  .btn {
+    font-family: var(--sans); font-size: 25px; font-weight: 600; letter-spacing: -.01em;
+    color: var(--abyss); background: var(--accent); border: 0; border-radius: 12px;
+    padding: 24px 44px; white-space: nowrap; position: relative;
+    box-shadow: 0 0 44px rgba(255,214,10,.28);
+  }
+  .btn .sub { display: block; font-size: 17px; font-weight: 400; margin-top: 6px; color: rgba(0,7,16,.7); }
+
+  .receipt {
+    margin-top: 26px; background: var(--surface); border: 1px solid var(--line);
+    border-left: 6px solid var(--allow); border-radius: 12px; padding: 30px 34px;
+  }
+  .receipt.refused { border-left-color: var(--veto); }
+  .receipt .head {
+    display: flex; align-items: center; gap: 15px; font-size: 25px; font-weight: 700;
+    letter-spacing: .13em; text-transform: uppercase; color: var(--allow);
+  }
+  .receipt.refused .head { color: var(--veto); }
+  .receipt .head .led { width: 14px; height: 14px; border-radius: 50%; background: currentColor; box-shadow: 0 0 12px currentColor; }
+  .reason {
+    font-family: var(--mono); font-size: 23px; line-height: 1.6; color: #fda4af;
+    background: rgba(251,113,133,.08); border: 1px solid rgba(251,113,133,.35);
+    border-radius: 6px; padding: 20px 24px; margin-top: 20px; letter-spacing: 0;
+  }
+  .kv { display: grid; gap: 13px; margin-top: 20px; }
+  .kv div { display: flex; gap: 18px; font-family: var(--mono); font-size: 23px; letter-spacing: 0; }
+  .kv .k {
+    color: var(--steel); min-width: 150px; flex: none; font-family: var(--sans);
+    font-size: 19px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; align-self: center;
+  }
+  .kv .v { color: var(--ink); word-break: break-all; }
+  .kv .v a, .kv .v .hash { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
+  .takeaway {
+    margin-top: 22px; font-size: 23px; color: var(--graphite);
+    border-top: 1px solid var(--line-soft); padding-top: 20px; line-height: 1.55;
+  }
+  .takeaway b { color: var(--ink); font-weight: 600; }
+
+  /* verdict instrument (frame 4) */
+  .readout {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 32px 36px 36px;
+  }
+  .score-line { display: flex; align-items: center; gap: 30px; flex-wrap: wrap; }
+  .score {
+    font-size: 172px; font-weight: 600; letter-spacing: -.03em; line-height: .95;
+    color: var(--veto); font-variant-numeric: tabular-nums;
+    text-shadow: 0 0 50px rgba(251,113,133,.35);
+  }
+  .score .den { font-size: 40px; color: var(--pewter); font-weight: 500; margin-left: 10px; text-shadow: none; }
+  .badge {
+    font-size: 22px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+    padding: 14px 20px; border: 1px solid rgba(251,113,133,.5); border-radius: 6px;
+    color: var(--veto); background: rgba(251,113,133,.08); margin-left: auto;
+  }
+  .gauge { margin-top: 52px; position: relative; }
+  .gauge .track {
+    height: 22px; background: var(--abyss); border: 1px solid var(--line);
+    border-radius: 6px; position: relative; overflow: visible;
+  }
+  .gauge .fill {
+    position: absolute; inset: 0 auto 0 0; width: 80%; background: var(--veto);
+    border-radius: 5px 0 0 5px; box-shadow: 0 0 22px rgba(251,113,133,.4);
+  }
+  .gauge .ticks {
+    position: absolute; inset: 0; border-radius: 5px; pointer-events: none;
+    background: repeating-linear-gradient(90deg, rgba(0,7,16,.85) 0 2px, transparent 2px 10%);
+  }
+  .gauge .thr { position: absolute; top: -12px; bottom: -12px; width: 4px; background: var(--ink); left: 70%; z-index: 2; }
+  .gauge .thr::after {
+    content: attr(data-label); position: absolute; top: -46px; left: 50%; transform: translateX(-50%);
+    font-size: 19px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--ink);
+    white-space: nowrap; background: var(--surface-2); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 13px;
+  }
+  .gauge .scale { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 19px; color: var(--steel); margin-top: 13px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 13px; margin-top: 34px; }
+  .chip {
+    font-family: var(--mono); font-size: 22px; padding: 10px 18px;
+    border: 1px solid var(--line); border-radius: 6px; color: var(--steel); background: var(--deep);
+  }
+  .chip.on { color: var(--abyss); background: var(--accent); border-color: var(--accent); font-weight: 700; }
+  .sig-note { font-family: var(--mono); font-size: 22px; color: var(--graphite); margin-top: 26px; line-height: 1.7; }
+  .sig-note b { color: var(--ink); }
+
+  /* frame 5 bento */
+  .bento { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin-top: 48px; flex: 1; }
+  .stat {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 34px 36px; display: flex; flex-direction: column;
+  }
+  .stat .n {
+    font-size: 96px; font-weight: 600; letter-spacing: -.03em; line-height: 1;
+    color: var(--accent); font-variant-numeric: tabular-nums;
+  }
+  .stat .n.small { font-size: 54px; letter-spacing: -.02em; }
+  .stat .l { font-size: 26px; color: var(--ink); font-weight: 600; margin-top: 20px; letter-spacing: -.015em; }
+  .stat .d { font-size: 21px; color: var(--graphite); margin-top: 10px; line-height: 1.45; }
+  .stat.amber .n { color: var(--warn); }
+  .stat.rose .n { color: var(--veto); }
+  .stat.green .n { color: var(--allow); }
+
+  /* frame 6 */
+  .cta-wrap { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 44px; }
+  .cmd {
+    font-family: var(--mono); font-size: 40px; letter-spacing: 0; color: #f3f3f7;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 40px 52px; text-align: left; line-height: 1.75; min-width: 1180px;
+    box-shadow: 0 0 60px rgba(255,214,10,.08);
+  }
+  .cmd .p { color: var(--accent); font-weight: 700; }
+  .cmd .c { color: var(--steel); }
+  .cmd .caret {
+    display: inline-block; width: 18px; height: 44px; background: var(--accent);
+    vertical-align: -8px; margin-left: 6px; animation: blink 1s steps(1) infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+  .closing { font-size: 58px; font-weight: 600; letter-spacing: -.028em; color: var(--ink); line-height: 1.15; }
+  .closing .y { color: var(--accent); }
+</style>
+</head>
+<body>
+
+<div class="board-bar">
+  <b>Fibber<span class="y">.</span> demo video board</b>
+  <span>6 frames · 1920×1080 · arc: hook → problem → allowed → blocked → trust → CTA</span>
+  <span>preview scaled · append <b>?raw=1</b> for pixel-true 1:1</span>
+</div>
+
+<!-- ═══════════ FRAME 1 — HOOK ═══════════ -->
+<div class="stage"><section class="frame">
+  <div class="pad">
+    <div class="f-top">
+      <div class="f-brand">Fibber<span class="dot">.</span></div>
+      <span class="f-chip net"><span class="led"></span>testnet · no real funds</span>
+    </div>
+    <div style="margin-top:96px">
+      <div class="kicker">Stellar testnet · risk-gated agent wallet</div>
+      <h1 class="display">Agents shouldn't hold keys.<br>They should hold <span class="y">permissions.</span></h1>
+      <p class="lede">A <b>research agent buys its own API calls</b>. One payment passes —
+      one is stopped <b>by the wallet's contract</b>, before anything is signed.</p>
+    </div>
+    <div class="ids">
+      <div class="id"><div class="lbl"><span>Wallet</span><span class="role">testnet</span></div><div class="val">CAI43N…565HZJ</div><div class="note">a contract — it has no key</div></div>
+      <div class="id"><div class="lbl"><span>Agent</span><span class="role">testnet</span></div><div class="val">GBXQ343…RRFO</div><div class="note">holds only its own key</div></div>
+      <div class="id"><div class="lbl"><span>Merchant</span><span class="role">testnet</span></div><div class="val">GD7AFNR…SDKYM</div><div class="note">the allowlisted provider</div></div>
+      <div class="id"><div class="lbl"><span>Token</span><span class="role">testnet</span></div><div class="val">CBIELTK…QDAMA</div><div class="note">SEP-41 testnet USDC</div></div>
+    </div>
+  </div>
+  <div class="cc">A research agent pays for its own API calls — <span class="y">without ever getting the wallet's key.</span></div>
+</section></div>
+<div class="motion"><b>Moves:</b> title lines rise in sequence, identity chips stagger up from the bottom edge.
+<b>→ next:</b> hard cut — the yellow brand dot matches into the rose key glyph of frame 2.</div>
+
+<!-- ═══════════ FRAME 2 — PROBLEM ═══════════ -->
+<div class="stage"><section class="frame" style="background:linear-gradient(160deg,#15101a 0%,#000710 60%)">
+  <div class="pad">
+    <div class="f-top">
+      <div class="f-brand">Fibber<span class="dot">.</span></div>
+      <span class="f-chip">the usual way</span>
+    </div>
+    <div style="margin-top:60px">
+      <div class="kicker r">the problem</div>
+      <div class="loss">Give an agent a key, and you've given it <span class="r">everything that key can reach.</span></div>
+    </div>
+    <div class="duo">
+      <div class="art-card bad">
+        <div class="cap">what you hand over</div>
+        <div class="keyglyph">S…</div>
+        <div class="sub">the wallet's <b>secret key</b>, so the agent can "just pay"</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="art-card">
+        <div class="cap">what protects you</div>
+        <ul class="crossed">
+          <li><span class="x">✗</span><span class="t">spending policy</span></li>
+          <li><span class="x">✗</span><span class="t">independent risk veto</span></li>
+          <li><span class="x">✗</span><span class="t">a record of who refused what</span></li>
+        </ul>
+        <div class="sub">one injected prompt and there is <b>no second gate, no refusal, no receipt</b>.</div>
+      </div>
+    </div>
+  </div>
+  <div class="cc">Today, agent = key. <span class="r">No limits. No veto. No record.</span></div>
+</section></div>
+<div class="motion"><b>Moves:</b> the struck-through items tick off one by one, rose wash pushes in from the left.
+<b>→ next:</b> match cut — the ✗ list collapses into the yellow <b>Run agent payment</b> button of frame 3.</div>
+
+<!-- ═══════════ FRAME 3 — ALLOWED ═══════════ -->
+<div class="stage"><section class="frame">
+  <div class="pad">
+    <div class="f-top">
+      <div class="f-brand">Fibber<span class="dot">.</span></div>
+      <span class="f-chip"><span class="led"></span>gate active</span>
+    </div>
+    <div class="split">
+      <div>
+        <div class="kicker">beat 1 · allowed</div>
+        <h1 class="display" style="font-size:78px">The owner writes the policy <span class="y">once, on-chain.</span></h1>
+        <p class="lede" style="font-size:29px">The agent proposes <b>0.01 USDC</b> to its allowlisted
+        provider. Policy ✓ budget ✓ allowlists ✓ scorer ✓ — the <b>contract</b> approves and settles.
+        That is a real testnet transaction.</p>
+        <div class="action">
+          <div>
+            <div><span class="price">0.01 USDC</span> <span class="per">per payment, agent cap 10 USDC</span></div>
+            <span class="hint">signed with the agent key · the wallet contract runs the gate</span>
+          </div>
+          <div class="btn">Run agent payment<span class="sub">propose → gate → execute → record</span></div>
+        </div>
+      </div>
+      <div>
+        <div class="panel">
+          <h2>Spending policy <span class="src">owner-set · get_policy()</span></h2>
+          <div class="rows">
+            <div class="row"><span class="k">daily budget</span><span class="lead"></span><span class="v">500,000 <small>units</small> <span class="u">(0.05 USDC)</span></span></div>
+            <div class="row"><span class="k">window</span><span class="lead"></span><span class="v">86,400 <small>s rolling</small></span></div>
+            <div class="row"><span class="k">veto threshold</span><span class="lead"></span><span class="v">score <span class="u">≥ 70</span> refuses</span></div>
+            <div class="row"><span class="k">token allowlist</span><span class="lead"></span><span class="v">1 token <small>CBIELTK…QDAMA</small></span></div>
+            <div class="row"><span class="k">recipient allowlist</span><span class="lead"></span><span class="v">1 recipient <small>GD7AFNR…SDKYM</small></span></div>
+          </div>
+        </div>
+        <div class="receipt">
+          <div class="head"><span class="led"></span>PAID · gate approved and settled</div>
+          <div class="kv">
+            <div><span class="k">receipt</span><span class="v">success via stellar</span></div>
+            <div><span class="k">transaction</span><span class="v"><span class="hash">374232c1…50a1dc</span></span></div>
+            <div><span class="k">explorer</span><span class="v">stellar.expert/explorer/testnet/tx/374232c1…</span></div>
+          </div>
+          <div class="takeaway"><b>Accepted is not paid. This is paid.</b> <b>__check_auth</b> ran before
+          broadcast — and the transfer event is on-chain.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="cc">Allowed → <span class="y">PAID</span>, with a real testnet transaction to prove it.</div>
+</section></div>
+<div class="motion"><b>Moves:</b> button press → three gate pills light in sequence → receipt slides up, tx hash types in.
+<b>→ next:</b> the receipt's green left border snaps to rose as the same panel flips to the refusal of frame 4.</div>
+
+<!-- ═══════════ FRAME 4 — BLOCKED (payoff) ═══════════ -->
+<div class="stage"><section class="frame" style="background:radial-gradient(900px 500px at 15% 0%,rgba(251,113,133,.10),transparent 60%),var(--abyss)">
+  <div class="pad">
+    <div class="f-top">
+      <div class="f-brand">Fibber<span class="dot">.</span></div>
+      <span class="f-chip net"><span class="led"></span>refused · no funds moved</span>
+    </div>
+    <div class="split">
+      <div>
+        <div class="kicker r">beat 2 · blocked</div>
+        <div class="readout">
+          <div class="score-line">
+            <div class="score">80<span class="den">/100</span></div>
+            <div class="badge">would veto</div>
+          </div>
+          <div class="gauge">
+            <div class="track">
+              <div class="fill"></div>
+              <div class="ticks"></div>
+              <div class="thr" data-label="veto ≥ 70"></div>
+            </div>
+            <div class="scale"><span>0</span><span>100</span></div>
+          </div>
+          <div class="chips">
+            <span class="chip">S1</span>
+            <span class="chip on">S2</span>
+            <span class="chip on">S3</span>
+            <span class="chip on">S4</span>
+          </div>
+          <div class="sig-note"><b>S2</b> amount &gt; 50% of remaining budget · <b>S3</b> 3rd+ payment this
+          window · <b>S4</b> amount ≥ 90% of remaining budget</div>
+        </div>
+      </div>
+      <div>
+        <div class="receipt refused">
+          <div class="head"><span class="led"></span>REFUSED · NO FUNDS MOVED</div>
+          <div class="reason">the wallet refused this payment before it was signed: risk veto: the
+          scorer verdict reached the policy threshold, so the wallet refused the payment
+          (contract error #2) — scorer returned 80/100 (S2, S3, S4)</div>
+          <div class="kv">
+            <div><span class="k">http</span><span class="v">not sent (refused before signing)</span></div>
+            <div><span class="k">where</span><span class="v">__check_auth, in the contract</span></div>
+          </div>
+          <div class="takeaway"><b>Nothing signed. Nothing broadcast. No fees.</b> The veto lives in the
+          contract — not in this page, not in the agent.</div>
+        </div>
+        <p class="lede" style="font-size:29px;margin-top:34px">Score <b>80 ≥ threshold 70</b> — the
+        refusal happens <b>inside the wallet's auth path</b>, so there is no transaction to show,
+        because none was ever created.</p>
+      </div>
+    </div>
+  </div>
+  <div class="cc">Blocked → <span class="r">REFUSED · NO FUNDS MOVED</span> — contract error #2, before signing.</div>
+</section></div>
+<div class="motion"><b>Moves:</b> score counts 0→80, gauge fills to the threshold marker and holds one full beat —
+music ducks out here for the "nothing signed" line. <b>→ next:</b> the score numeral shatters into the stat numerals of frame 5.</div>
+
+<!-- ═══════════ FRAME 5 — TRUST ═══════════ -->
+<div class="stage"><section class="frame" style="background:var(--deep)">
+  <div class="pad">
+    <div class="f-top">
+      <div class="f-brand">Fibber<span class="dot">.</span></div>
+      <span class="f-chip"><span class="led"></span>deterministic · testnet only</span>
+    </div>
+    <div style="margin-top:56px">
+      <div class="kicker">why you can trust the gate</div>
+      <h1 class="display" style="font-size:82px">Fail-closed. Deterministic. <span class="y">Tested.</span></h1>
+    </div>
+    <div class="bento">
+      <div class="stat amber">
+        <div class="n small">NO VERDICT</div>
+        <div class="l">scorer unreachable → refused</div>
+        <div class="d">No verdict, no payments: an unreachable or paused scorer refuses everything (contract error #1).</div>
+      </div>
+      <div class="stat rose">
+        <div class="n">11</div>
+        <div class="l">refusal codes pinned</div>
+        <div class="d">Every gate has a test that proves it refuses — including budget, allowlists, pause and veto.</div>
+      </div>
+      <div class="stat">
+        <div class="n">56/56</div>
+        <div class="l">server tests green</div>
+        <div class="d">Full charge loop, receipts, refusals and API behaviour, all passing.</div>
+      </div>
+      <div class="stat">
+        <div class="n">30/30</div>
+        <div class="l">contract tests green</div>
+        <div class="d">The wallet and scorer contracts, tested on-chain, zero warnings.</div>
+      </div>
+      <div class="stat green">
+        <div class="n small">SAME IN →<br>SAME OUT</div>
+        <div class="l">no model, no guessing</div>
+        <div class="d">Four rule-based signals from on-chain state. Same inputs, same score, every time.</div>
+      </div>
+      <div class="stat">
+        <div class="n small">TESTNET<br>ONLY</div>
+        <div class="l">never real funds</div>
+        <div class="d">Free testnet XLM and USDC. The server hard-refuses any other network.</div>
+      </div>
+    </div>
+  </div>
+  <div class="cc">Eleven refusals, every one tested: <span class="y">56/56 + 30/30 green.</span></div>
+</section></div>
+<div class="motion"><b>Moves:</b> stat cards flip up in a 3×2 stagger, numerals count up as they land.
+<b>→ next:</b> the middle card slides aside and the command line types itself into the empty stage of frame 6.</div>
+
+<!-- ═══════════ FRAME 6 — CTA ═══════════ -->
+<div class="stage"><section class="frame" style="background:radial-gradient(1100px 600px at 50% 120%,rgba(255,214,10,.10),transparent 65%),var(--abyss)">
+  <div class="pad">
+    <div class="f-top">
+      <div class="f-brand">Fibber<span class="dot">.</span></div>
+      <span class="f-chip net"><span class="led"></span>Stellar testnet · no real funds</span>
+    </div>
+    <div class="cta-wrap">
+      <div class="cmd">
+        <span class="p">git clone</span> <span class="c">&lt;GITHUB_URL&gt;</span><br>
+        <span class="c">cd</span> fibber/server <span class="c">&amp;&amp;</span> npm install <span class="c">&amp;&amp;</span> npm start<span class="caret"></span>
+      </div>
+      <div class="closing">Agents shouldn't hold keys.<br>They should hold <span class="y">permissions.</span></div>
+      <div style="font-family:var(--mono);font-size:24px;color:var(--steel);letter-spacing:.04em">
+        tests: npm test (56) · cargo test (30) · contracts + tx hashes in scripts/DEPLOYMENT.md
+      </div>
+    </div>
+  </div>
+  <div class="cc">One command to run it yourself — <span class="y">clone, install, start.</span></div>
+</section></div>
+<div class="motion"><b>Moves:</b> command types out at reading speed, caret blinks twice, brand dot pulses.
+<b>→ end:</b> hold 2 s on the closing line, fade to black.</div>
+
+<script>
+  const raw = new URLSearchParams(location.search).has('raw');
+  function fit() {
+    document.querySelectorAll('.stage').forEach((stage) => {
+      const frame = stage.firstElementChild;
+      if (raw) { frame.style.transform = 'none'; stage.style.height = '1080px'; return; }
+      const s = stage.clientWidth / 1920;
+      frame.style.transform = `scale(${s})`;
+      stage.style.height = 1080 * s + 'px';
+    });
+  }
+  addEventListener('resize', fit);
+  fit();
+</script>
+</body>
+</html>
