@@ -1,0 +1,145 @@
+# Fibber — DoraHacks submission text (Stellar Hacks: Full Orbit)
+
+Paste-ready fields for the DoraHacks submission form. Placeholders to fill at
+submission time (Dec 28): `GITHUB_URL`, `DEMO_URL` (if a hosted demo or video
+is added), track/bounty selection.
+
+---
+
+## Project name
+
+**Fibber** — the agent wallet that says no.
+
+## Short description (form field, ≤ ~200 chars)
+
+A Stellar smart account where a human sets spending policy once and an agent
+executes payments over MPP — a separate on-chain risk scorer has fail-closed
+veto power over every payment.
+
+## Links
+
+- GitHub: `GITHUB_URL` (pushing ~Dec 25–26; repo root is `fibber/`)
+- Testnet contracts + every tx hash: `scripts/DEPLOYMENT.md`
+- Design of record: `SPEC.md`
+- The one-page UI ships in the repo (`server/static/index.html`); run it with
+  one command below. No hosted URL required — the demo is deliberately local.
+
+---
+
+## Description (long form)
+
+**Agents shouldn't hold keys. They should hold permissions.**
+
+Fibber is a risk-gated agent wallet on Stellar (Soroban). A human sets a
+spending policy **once, on-chain**: daily budget in a rolling window, token
+allowlist, recipient allowlist, and a risk threshold. An agent then executes
+payments over a single rail — the MPP charge flow — but the agent **never
+holds the wallet's key, because the wallet has no key**: it is a contract, and
+every movement of funds requires the contract's `__check_auth` to pass.
+
+Inside `__check_auth`, in a fixed order with stable error codes:
+
+1. a **separate risk-scoring contract** must be reachable and not paused
+   (fail-closed — no scorer, no payments),
+2. its verdict must be **below the policy's threshold** (at or above → veto),
+3. then budget, token allowlist, recipient allowlist, pause, and policy
+   self-validation.
+
+The scorer is **rule-based, not ML and not "AI"**: four deterministic signals
+computed from on-chain state only (first-time recipient +40, amount > 50% of
+remaining budget +30, 3rd+ payment in window +30, amount ≥ 90% of remaining
+budget +20). Same inputs, same output, every time. Its power is **veto-only**
+by construction: it can refuse, never approve-by-itself, never touch funds,
+and if it errors or pauses the wallet refuses.
+
+The gate runs in the **contract auth path, not client code** — proven two
+ways on testnet:
+
+- a fully valid, agent-signed credential posted straight to the server,
+  bypassing every client-side check, is refused server-side with the
+  contract's exact reason (402 `problem+json`);
+- a payment broadcast with preflight skipped is **included on-ledger and
+  FAILS** — tx
+  [`ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5)
+  carries committed diagnostics: scorer `80 (S2, S3, S4)` → wallet
+  `error {contract: 2}`. Only the fee burned; no funds moved.
+
+**Accepted ≠ paid**, shown separately everywhere: gate approval is a passing
+simulation; paid is an MPP `Payment-Receipt` plus the verified SEP-41
+`transfer` event on-chain. Refusals leave no state behind at all — the whole
+transaction rolls back, including the scorer's history writes (no phantom
+velocity).
+
+Everything is **Stellar testnet only**; testnet USDC has no value; published
+`.env.testnet` credentials make the demo one command (the wallet being a
+contract is exactly why shipping the agent/owner seeds is safe: they cannot
+sign for it).
+
+## Key features
+
+- **Policy as code**: owner-set daily budget (rolling window), token +
+  recipient allowlists, risk threshold — enforced on-chain in `__check_auth`
+- **Fail-closed risk gate**: separate scorer contract, veto-only, pauses and
+  errors refuse payments; rule-based signals S1–S4 with visible weights
+- **Agent holds only its own key**: CAP-71 scoped, single-use delegate
+  authorization; no wallet key exists to steal
+- **One rail**: MPP charge end-to-end — challenge → credential → enforce-mode
+  simulation → broadcast → receipt
+- **Exact refusal reasons**: contract error codes + scorer verdict recovered
+  from diagnostic events and shown verbatim (UI + CLI + HTTP problem+json)
+- **One-page demo UI** (system fonts, zero CDN): identity strip, policy
+  meter, verdict instrument with threshold gauge, run-payment button, PAID /
+  REFUSED result cards with explorer links
+- **One-command demo** from a fresh clone
+
+## Evidence — live on testnet (all recorded in `scripts/DEPLOYMENT.md`)
+
+| # | scenario | outcome |
+| - | -------- | ------- |
+| 1 | allowed payment | **PAID** + receipt, balances verified on-chain ([`374232c1…`](https://stellar.expert/explorer/testnet/tx/374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc), [`44af50ea…`](https://stellar.expert/explorer/testnet/tx/44af50eac71d2557c1e055b17456aa583d39416400f4bd7e5a2a74463a7de702) from the UI) |
+| 2 | scorer veto (80 ≥ 70) | REFUSED, no funds moved — `risk veto … (contract error #2) — scorer returned 80/100 (S2, S3, S4)` |
+| 3 | over daily budget | REFUSED — `daily budget exceeded … (contract error #7)` |
+| 4 | scorer paused | REFUSED — `risk scorer unavailable … (contract error #1)` (fail-closed) |
+| 5 | wallet paused by owner | REFUSED — `wallet paused … (contract error #10)` |
+| 6 | signed credential posted directly (client checks bypassed) | **server** 402 with the exact contract reason |
+| 7 | malformed Authorization | 402 `payment-required` challenge |
+| 8 | deliberately-failing broadcast tx | tx **FAILED** on-ledger [`ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5) with committed gate diagnostics |
+
+**Tests**: 56 server tests + 28 contract tests, all green, `tsc` clean,
+`cargo test` with **0 warnings**. Refusal-first discipline: every gate has a
+test that asserts the *refusal* with the exact error code — acceptance alone
+proves nothing.
+
+**Demo arc for judges** (one page, four clicks): payments 1–4 settle (score
+30 → ALLOW), click 5 hits the scorer veto (remaining budget shrinks → S2+S4
+fire → 80 ≥ 70). Then the documented `set-policy` / `pause` flips reach
+scenarios 3–5. Reset: `npm run admin -- set-policy scripts/policy-demo.json`.
+
+## What's real, what's not (honest status)
+
+- **Real**: both contracts deployed and called live; gate, budget window,
+  allowlists, pause, scorer verdicts all execute on-chain; MPP rail
+  end-to-end with real testnet USDC moving; diagnostics mapper tested
+  against a real captured veto payload.
+- **Deliberately not present (scope)**: no ML/"AI" scoring (four weighted
+  rules, labeled as such); no LLM in the loop (the demo agent client is
+  deterministic code performing the exact propose → gate → execute → record
+  loop an LLM tool-agent would drive — the security boundary doesn't care
+  what proposes a payment, which is the point); no mainnet; no dashboard
+  beyond the one page; no custodial key handling.
+
+## One-command demo
+
+```sh
+git clone GITHUB_URL && cd fibber/server
+cp .env.testnet .env    # published TESTNET credentials, on purpose
+npm install && npm start # http://localhost:8787
+```
+
+Open http://localhost:8787, click **Run agent payment**, get either a
+receipt with a tx link or the exact contract refusal. Terminal loop:
+`npm run agent`. Tests: `npm test` (56) and `cd contracts && cargo test` (28).
+
+## Team
+
+Solo entrant.

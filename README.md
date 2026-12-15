@@ -229,6 +229,7 @@ exact error code — acceptance alone proves nothing.
 ```
 fibber/
 ├── SPEC.md                  # design of record (incl. amendments)
+├── SUBMISSION.md            # paste-ready DoraHacks submission text
 ├── RESEARCH.md              # rail/agent research notes
 ├── scripts/
 │   ├── DEPLOYMENT.md        # identities, contract IDs, ALL tx hashes, recipes
