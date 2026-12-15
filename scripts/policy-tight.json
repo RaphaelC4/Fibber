@@ -1,0 +1,7 @@
+{
+  "daily_budget": "150000",
+  "window_secs": 86400,
+  "token_allowlist": ["CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"],
+  "recipient_allowlist": ["GD7AFNRJPWN5VQYWMXULUCJHTHUNJBK7WKRJX7HKCR6L3GSCZJ5SDKYM"],
+  "risk_threshold": 70
+}

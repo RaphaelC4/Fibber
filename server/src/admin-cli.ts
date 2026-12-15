@@ -55,13 +55,17 @@ function policyScVal(path: string): xdr.ScVal {
     throw new Error('policy recipient_allowlist must list at least one recipient.')
 
   const address = (value: string): xdr.ScVal => Address.fromString(value).toScVal()
-  return xdr.ScVal.scvMap([
-    mapEntry('daily_budget', nativeToScVal(budget, { type: 'i128' })),
-    mapEntry('window_secs', nativeToScVal(window, { type: 'u32' })),
-    mapEntry('token_allowlist', xdr.ScVal.scvVec(parsed.token_allowlist.map(address))),
-    mapEntry('recipient_allowlist', xdr.ScVal.scvVec(parsed.recipient_allowlist.map(address))),
-    mapEntry('risk_threshold', nativeToScVal(threshold, { type: 'u32' })),
-  ])
+  // Soroban requires ScMap keys in lexical order — the host rejects an
+  // unsorted map with `Error(Object, InvalidInput)`.
+  const entries: [string, xdr.ScVal][] = [
+    ['daily_budget', nativeToScVal(budget, { type: 'i128' })],
+    ['window_secs', nativeToScVal(window, { type: 'u32' })],
+    ['token_allowlist', xdr.ScVal.scvVec(parsed.token_allowlist.map(address))],
+    ['recipient_allowlist', xdr.ScVal.scvVec(parsed.recipient_allowlist.map(address))],
+    ['risk_threshold', nativeToScVal(threshold, { type: 'u32' })],
+  ]
+  entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+  return xdr.ScVal.scvMap(entries.map(([key, val]) => mapEntry(key, val)))
 }
 
 function usage(): never {
