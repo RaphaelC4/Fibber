@@ -131,7 +131,7 @@ npm start                            # port 8787
 | T1 | 3 | Fresh console → click **Run agent payment** → wait for **PAID** → click the tx link → explorer shows the transaction |
 | T2 | 4 | Next click → **REFUSED · NO FUNDS MOVED** with `contract error #2` (state note: with the restored demo policy the arc's next click vetoes — see `scripts/DEPLOYMENT.md`) |
 | T3 | 4b (optional) | Take B above: `STELLAR_RECIPIENT` swap → `contract error #9` |
-| T4 | 5 | `npm run admin -- pause` on the **scorer** → next click → `NO VERDICT` → error #1 → then `unpause` |
+| T4 | 5 | Scorer pause for `NO VERDICT` → error #1: `stellar contract invoke --id CAQDU6NRFEWHXDBL6QUE3UAMV4UQCL2LZT6DFYVEQ622L27QCT5ZSVQW --network testnet --source-account owner -- pause` → next click → `risk scorer unavailable` → then `… -- unpause`. **Not** `npm run admin -- pause` — that pauses the *wallet* (#10). Verified: `is_paused` false → pause → true → unpause → false |
 | T5 | 2, 6 | No recording needed — pure type frames, built in `board.html` |
 | T6 | 3 | Terminal: `npm run agent` printing the same loop, for a cutaway |
 
