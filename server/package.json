@@ -10,6 +10,7 @@
   "scripts": {
     "start": "tsx src/http.ts",
     "agent": "tsx src/agent-cli.ts",
+    "admin": "tsx src/admin-cli.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts"
   },

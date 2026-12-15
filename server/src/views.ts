@@ -62,7 +62,7 @@ function optionalAddress(value: xdr.ScVal): string | undefined {
  * Uses the funded agent account as the transaction source so the simulation
  * runs against real ledger state; nothing is signed or submitted.
  */
-async function viewCall(
+export async function viewCall(
   cfg: Config,
   server: rpc.Server,
   contract: string,

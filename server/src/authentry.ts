@@ -34,6 +34,24 @@ export function randomNonce(): bigint {
   return bytes.readBigUInt64BE()
 }
 
+/** A single contract call inside an authorization tree. */
+export function contractInvocation(
+  contract: string,
+  fn: string,
+  args: xdr.ScVal[],
+): xdr.SorobanAuthorizedInvocation {
+  return new xdr.SorobanAuthorizedInvocation({
+    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+      new xdr.InvokeContractArgs({
+        contractAddress: Address.fromString(contract).toScAddress(),
+        functionName: fn,
+        args,
+      }),
+    ),
+    subInvocations: [],
+  })
+}
+
 /** The single invocation an agent-authorized charge may perform. */
 export function transferInvocation(
   token: string,
@@ -41,20 +59,74 @@ export function transferInvocation(
   to: string,
   amount: bigint,
 ): xdr.SorobanAuthorizedInvocation {
-  return new xdr.SorobanAuthorizedInvocation({
-    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
-      new xdr.InvokeContractArgs({
-        contractAddress: Address.fromString(token).toScAddress(),
-        functionName: 'transfer',
-        args: [
-          Address.fromString(from).toScVal(),
-          Address.fromString(to).toScVal(),
-          nativeToScVal(amount, { type: 'i128' }),
-        ],
+  return contractInvocation(token, 'transfer', [
+    Address.fromString(from).toScVal(),
+    Address.fromString(to).toScVal(),
+    nativeToScVal(amount, { type: 'i128' }),
+  ])
+}
+
+export interface DelegateAuthParams {
+  /** Smart account (C…) whose authorization is being produced. */
+  wallet: string
+  /** Account (G…) acting as delegate; its key signs the entry. */
+  delegate: string
+  /** The exact invocation tree this delegate may authorize. */
+  invocation: xdr.SorobanAuthorizedInvocation
+  /** Random nonce committed to by the signature payload. */
+  nonce: bigint
+  /** Exclusive ledger sequence the signature is valid until. */
+  signatureExpirationLedger: number
+  /** Network passphrase mixed into the signature payload. */
+  networkPassphrase: string
+  /** The delegate's keypair — the only key that ever signs this entry. */
+  delegateKeypair: Keypair
+}
+
+/**
+ * Builds and signs a CAP-71 delegate authorization entry rooted at `wallet`.
+ *
+ * The shape is deliberate and is the heart of "the agent cannot move funds
+ * directly": the entry is rooted at the wallet, it authorizes exactly
+ * `invocation`, the wallet's own signature slot stays `scvVoid`, and only the
+ * delegate node carries a signature. The host verifies that delegate
+ * signature against ledger state and then hands the invocation to the
+ * wallet's `__check_auth`, where the role, policy and risk scorer run.
+ *
+ * The caller proposes; the contract disposes. Nothing here can widen the
+ * invocation: it is built from fixed parameters, never from anything an
+ * untrusted party supplies.
+ */
+export async function buildDelegateAuthEntry(
+  params: DelegateAuthParams,
+): Promise<xdr.SorobanAuthorizationEntry> {
+  const base = new xdr.SorobanAuthorizationEntry({
+    credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+      new xdr.SorobanAddressCredentials({
+        address: Address.fromString(params.wallet).toScAddress(),
+        nonce: params.nonce,
+        signatureExpirationLedger: params.signatureExpirationLedger,
+        signature: xdr.ScVal.scvVoid(),
       }),
     ),
-    subInvocations: [],
+    rootInvocation: params.invocation,
   })
+
+  const withDelegates = buildWithDelegatesEntry({
+    entry: base,
+    validUntilLedgerSeq: params.signatureExpirationLedger,
+    delegates: [{ address: params.delegate }],
+  })
+
+  // `forAddress` writes the signature onto the delegate's node only; the
+  // wallet's top-level node keeps its `scvVoid` placeholder.
+  return authorizeEntry(
+    withDelegates,
+    params.delegateKeypair,
+    params.signatureExpirationLedger,
+    params.networkPassphrase,
+    params.delegate,
+  )
 }
 
 export interface AgentAuthEntryParams {
@@ -79,39 +151,22 @@ export interface AgentAuthEntryParams {
 }
 
 /**
- * Builds and signs the delegate authorization entry for one payment.
+ * Builds and signs the delegate authorization entry for one payment: the
+ * wallet authorizing exactly one SEP-41 `transfer`, through the agent.
  *
  * Returns the signed entry ready to attach to
- * `Operation.invokeHostFunction({ auth })`.
+ * `Operation.invokeContractFunction({ auth })`.
  */
 export async function buildAgentAuthEntry(
   params: AgentAuthEntryParams,
 ): Promise<xdr.SorobanAuthorizationEntry> {
-  const base = new xdr.SorobanAuthorizationEntry({
-    credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
-      new xdr.SorobanAddressCredentials({
-        address: Address.fromString(params.wallet).toScAddress(),
-        nonce: params.nonce,
-        signatureExpirationLedger: params.signatureExpirationLedger,
-        signature: xdr.ScVal.scvVoid(),
-      }),
-    ),
-    rootInvocation: transferInvocation(params.token, params.wallet, params.recipient, params.amount),
+  return buildDelegateAuthEntry({
+    wallet: params.wallet,
+    delegate: params.agent,
+    invocation: transferInvocation(params.token, params.wallet, params.recipient, params.amount),
+    nonce: params.nonce,
+    signatureExpirationLedger: params.signatureExpirationLedger,
+    networkPassphrase: params.networkPassphrase,
+    delegateKeypair: params.agentKeypair,
   })
-
-  const withDelegates = buildWithDelegatesEntry({
-    entry: base,
-    validUntilLedgerSeq: params.signatureExpirationLedger,
-    delegates: [{ address: params.agent }],
-  })
-
-  // `forAddress` writes the signature onto the agent's delegate node only; the
-  // wallet's top-level node keeps its `scvVoid` placeholder.
-  return authorizeEntry(
-    withDelegates,
-    params.agentKeypair,
-    params.signatureExpirationLedger,
-    params.networkPassphrase,
-    params.agent,
-  )
 }
