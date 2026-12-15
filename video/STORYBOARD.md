@@ -115,9 +115,9 @@ npm start                            # port 8787
    out of the 24 h window. To get a clean **PAID** take immediately instead of
    waiting, temporarily widen the budget, then restore:
    ```sh
-   npm run admin -- set-policy ../scripts/policy-wide.json   # if present; else raise daily_budget in a copy
+   npm run admin -- set-policy ../scripts/policy-wide.json   # budget 10 M units — S2/S4 can't fire, next click is a clean PAID
    # ...record the PAID take...
-   npm run admin -- set-policy ../scripts/policy-demo.json   # ALWAYS restore
+   npm run admin -- set-policy ../scripts/policy-demo.json   # ALWAYS restore (verified working: set → read → restore)
    ```
    Restored state must end as: budget 500000 · window 86400 · threshold 70 ·
    policy = `scripts/policy-demo.json` (this is what judges will find).

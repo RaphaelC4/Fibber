@@ -134,6 +134,9 @@ deployment, then the demo policy was restored:
    → `unpause`
 
 Reset: `npm run admin -- set-policy scripts/policy-demo.json`.
+For video capture a clean PAID can be forced immediately with
+`npm run admin -- set-policy scripts/policy-wide.json` (budget 10 M units —
+S2/S4 cannot fire) — always restore the demo policy afterwards.
 
 State note: the arc-verification payments (6–9) sit inside the current 24 h
 window, so `spent_in_window` = 400 000 right now and the next click vetoes
