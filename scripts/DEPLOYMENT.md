@@ -35,8 +35,31 @@ risk `70201bdd62ad60acd6d788c60bf92765853e012640ca40478627f72de4f5c9de`.
 | upload fibber_risk.wasm                       | `88ac4b19d0d31390f2940f50ea89a8e548c1d9083890d1d1ac18c251d58c5fcb` |
 | create fibber_risk (constructor)              | `59a21c106b87b78a9733e454a7fa0d3484ab992cc94ebf48173907b0d4bcdc0d` |
 | owner `set_scorer` → fibber_risk              | `c39ea56c8e6d1268f77ab5e907d0e7f20424df47fd6bb4cea4c2a63a169ff2df` |
+| deployer USDC trustline (changeTrust)         | `0aba595d6b938ccc0bcaf14f26178f2c1abdc1f0ecc42a9a73290c639c6183d9` |
+| merchant USDC trustline (changeTrust)         | `ee075aafc25c360375e8a728035f335c3a12d4da3aace30b398af3b619a5cd00` |
+| faucet drip → merchant (20 USDC, Circle)       | web request, no tx hash (delivered async) |
+| merchant → wallet contract, 1 USDC            | `151e1fd22bbb27d3d3d6d346e3e894f15dcfef0c20c8d2a1be54b0e804ab8283` |
+| **payment 1 (Scenario 1, 0.01 USDC, ALLOW)**  | `374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc` |
 
 Explorer: `https://stellar.expert/explorer/testnet/tx/<hash>`.
+
+## Funding the wallet (demo setup)
+
+Testnet only — no real funds anywhere.
+
+1. **Trustlines**: an account must opt in (changeTrust) before it can hold
+   USDC. Done with a small stellar-sdk script (changeTrust op, signed by the
+   account itself); txs above.
+2. **Faucet**: https://faucet.circle.com → network *Stellar Testnet* →
+   address → *Send 20 USDC*. One request per address per ~2 hours; the drip
+   fails silently if the destination has no trustline yet — create the
+   trustline **first**.
+3. **Into the contract**:
+
+```sh
+stellar contract invoke --id <usdc-C> --network testnet --source-account merchant -- \
+  transfer --from <merchant-G> --to <wallet-C> --amount 10000000   # 1 USDC
+```
 
 ## Policy (set at construction, `scripts/policy.json`)
 

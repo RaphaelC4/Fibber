@@ -1,5 +1,6 @@
 import * as http from 'node:http'
 import { readFile } from 'node:fs/promises'
+import { pathToFileURL } from 'node:url'
 import { Mppx } from 'mppx/server'
 import { Store } from 'mppx'
 import type { Config } from './config.js'
@@ -162,7 +163,9 @@ function json(res: http.ServerResponse, status: number, body: unknown): void {
 }
 
 // Only start a server when executed directly, so tests can import the factory.
-if (process.argv[1] && import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}`) {
+// `pathToFileURL` handles Windows paths (`file:///C:/…`), which a hand-built
+// `file://` string does not.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const app = createApp()
   const port = await app.listen()
   console.log(`[fibber] listening on http://localhost:${port}`)
