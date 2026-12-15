@@ -6,7 +6,9 @@ No real funds are involved anywhere in this project.
 ## Identities
 
 Generated with `stellar keys generate <name> --network testnet --fund`.
-Secrets live in the CLI keystore and (agent/owner) in `server/.env` — never in git.
+Secrets live in the CLI keystore and (agent/owner) in `server/.env` (gitignored).
+Exception, deliberate: `server/.env.testnet` **is** published — same testnet-only
+keys, zero value, and it is what makes the demo one command (see README).
 
 | role     | address                                        | used for                                        |
 | -------- | ---------------------------------------------- | ----------------------------------------------- |
@@ -180,7 +182,7 @@ stellar keys generate merchant --network testnet --fund
 # 2. build
 cd contracts && cargo build --release --target wasm32v1-none
 
-# 3. upload + deploy (scorer is a placeholder until step 5)
+# 3. upload + deploy (scorer is a placeholder until step 4)
 stellar contract deploy --wasm target/wasm32v1-none/release/fibber_account.wasm \
   --network testnet --source-account deployer -- \
   --owner <owner-G> --agent <agent-G> \
