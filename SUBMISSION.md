@@ -1,8 +1,8 @@
 # Fibber — DoraHacks submission text (Stellar Hacks: Full Orbit)
 
-Paste-ready fields for the DoraHacks submission form. Placeholders to fill at
-submission time (Dec 28): `GITHUB_URL`, `DEMO_URL` (if a hosted demo or video
-is added), track/bounty selection.
+Paste-ready fields for the DoraHacks submission form. Placeholder to fill at
+submission time (Dec 28): `DEMO_URL` (if a hosted demo or video is added),
+track/bounty selection.
 
 ---
 
@@ -18,7 +18,9 @@ veto power over every payment.
 
 ## Links
 
-- GitHub: `GITHUB_URL` (pushing ~Dec 25–26; repo root is `fibber/`)
+- GitHub: https://github.com/RaphaelC4/Fibber- (pushing ~Dec 25–26; repo root
+  is `fibber/` — the explicit `fibber` clone dir below keeps `cd fibber/server`
+  working with the repo's name)
 - Testnet contracts + every tx hash: `scripts/DEPLOYMENT.md`
 - Design of record: `SPEC.md`
 - The one-page UI ships in the repo (`server/static/index.html`); run it with
@@ -143,7 +145,7 @@ payments roll out of the window after 24 h.
 ## One-command demo
 
 ```sh
-git clone GITHUB_URL && cd fibber/server
+git clone https://github.com/RaphaelC4/Fibber- fibber && cd fibber/server
 cp .env.testnet .env    # published TESTNET credentials, on purpose
 npm install && npm start # http://localhost:8787
 ```
