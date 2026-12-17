@@ -101,6 +101,45 @@ sign for it).
   REFUSED result cards with explorer links
 - **One-command demo** from a fresh clone
 
+## Who it's for
+
+A team whose **agents pay for APIs** — a CI bot buying compute, an ops agent
+renewing domains, a research agent buying data. One finance owner sets the
+policy **once** (daily budget, token + recipient allowlists, risk threshold);
+agents propose payments all day without ever holding a key that can exceed
+it. Anything unusual is vetoed on-chain and comes back as a refusal *with a
+reason*, not a surprise on the company card.
+
+## How it compares
+
+| | Session keys | Plain multisig | Generic spend limits | **Fibber** |
+| - | ------------ | -------------- | -------------------- | ---------- |
+| who decides each payment | the grant, written once | M-of-N signers | the cap, written once | **wallet contract + a separate on-chain scorer, every time** |
+| independent risk veto | none | none | none | **veto-only scorer; unreachable or paused → refuse (fail-closed)** |
+| one key alone can move funds | yes — within the grant | no — needs M of N | yes — up to the cap | **no — the agent key alone passes nothing** |
+| budget | static allowance | none | static cap | **rolling on-chain window; refused payments consume nothing** |
+| where it fails | client side | signer coordination | wherever the limit sits | **on-ledger in `__check_auth`, stable error code** |
+
+## Threat model (summary — full table in the README)
+
+A **stolen agent key** can only propose payments the on-chain policy already
+allows (allowlisted token + recipient, remaining budget, scorer below
+threshold) and cannot touch the policy, pause, or scorer. A **malicious
+scorer admin** can deny service (pause → the wallet refuses everything) or be
+lenient, but can never exceed the wallet's own policy or move funds. A
+**compromised demo server** holds both published testnet seeds and could
+reconfigure the wallet — which is why the owner key leaves any server before
+mainnet. The wallet contract itself has no key, and its code is immutable
+(provable: `node scripts/verify-wasm.mjs`).
+
+## Path to mainnet (summary — details in the README)
+
+Same wasm (byte-reproducible), same gate, same tests. What changes: point
+the allowlist at Circle's native USDC (same SEP-41 interface); move the
+owner key off any server into the finance owner's hands; budget real XLM for
+account minimums, contract rent and fees (tens of XLM total); switch MPP to
+live coordinates; add RPC failover and refusal-code alerting.
+
 ## Evidence — live on testnet (all recorded in `scripts/DEPLOYMENT.md`)
 
 | # | scenario | outcome |

@@ -43,6 +43,59 @@ one command instead of a deployment exercise. **Never reuse them elsewhere.**
 
 ---
 
+## Architecture
+
+One page in the browser, one Node server as the demo rail, two Soroban
+contracts. Money only ever moves through the bottom path.
+
+```text
+   browser — one page (system fonts, zero CDN)
+        │  POST /api/charge → /api/paid
+        ▼
+┌─────────────────────────────────────────────┐
+│  Node 22 server — the demo rail             │
+│  MPP: challenge → credential → enforce-mode │
+│  simulation → broadcast → receipt           │
+│  env keys: agent (proposes) · owner (admin) │
+└──────────────────┬──────────────────────────┘
+                   │  CAP-71 auth entry, agent-signed —
+                   │  no key exists that signs *for* the wallet
+                   ▼
+┌─────────────────────────────────────────────┐  score()  ┌────────────────────────┐
+│  wallet contract  CAI43…565HZJ             │ ────────▶ │  scorer CAQDU6…ZSVQW   │
+│  holds the USDC · __check_auth (steps 1–7,  │ ◀───────  │  veto-only · rules     │
+│  fail-closed: an error is a refusal)        │  verdict  │  S1–S4 · owner-set     │
+└──────────────────┬──────────────────────────┘           └────────────────────────┘
+                   │  gate passed
+                   ▼
+        SEP-41 transfer → merchant GD7AFN…
+        (token + recipient allowlisted, budget remaining)
+```
+
+---
+
+## Who it's for
+
+A team whose **agents pay for APIs**: a CI bot buying compute, an ops agent
+renewing domains, a research agent buying data. One finance owner sets the
+policy **once** — daily budget, which tokens, which merchants, how risky a
+payment may be — and agents propose payments all day without ever holding a
+key that can exceed it. Anything unusual is vetoed on-chain and comes back as
+a refusal *with a reason*, not as a surprise on the company card.
+
+### How it compares
+
+| | Session keys | Plain multisig | Generic spend limits | **Fibber** |
+| - | ------------ | -------------- | -------------------- | ---------- |
+| who decides *each* payment | the grant, written once | M-of-N signers | the cap, written once | **the wallet contract + a separate on-chain scorer, every time** |
+| independent risk veto | none | none | none | **veto-only scorer contract; unreachable or paused → refuse** |
+| recipient control | baked into the grant | none | rarely | **on-chain allowlist, owner-editable** |
+| budget | static allowance | none | static cap | **rolling on-chain window; a refused payment consumes nothing** |
+| one key alone can move funds | yes — within the grant | no — needs M of N | yes — up to the cap | **no — the agent key alone passes nothing** |
+| where it fails | client side | signer coordination | wherever the limit sits | **on-ledger, in `__check_auth`, with a stable error code** |
+
+---
+
 ## Who can move money (and who cannot)
 
 | role | key it holds | what it can do |
@@ -138,6 +191,26 @@ approve anything by itself, and if it errors, pauses, or is unreachable the
 wallet refuses (fail-closed) — the scorer's power is veto-only, by
 construction. Its history writes commit only when the payment transaction
 succeeds, so a refused payment leaves no phantom velocity behind.
+
+---
+
+## Threat model — what each compromise buys an attacker
+
+On-chain facts, not promises. The demo-specific caveat is the last row — and
+it is called out honestly rather than buried.
+
+| if this is compromised | what it can do | what it still cannot do |
+| ---------------------- | -------------- | ----------------------- |
+| **agent key** (stolen) | propose payments as the agent and pay its own tx fees — every one still passes through `__check_auth`: allowlisted token + recipient only, ≤ remaining daily budget, scorer verdict below threshold | move funds outside the policy; widen the policy; pause the wallet or swap the scorer (owner-only); sign anything *for the wallet* — there is no key for it |
+| **scorer admin key** | pause the scorer → the wallet then refuses **every** payment (fail-closed denial of service); re-weight the signals to be lenient | move funds; approve a payment the wallet's own policy forbids (allowlists, budget, pause all still run); write history outside a payment transaction — refusals roll back |
+| **owner key** | the root of trust: change the policy, swap allowlists, swap the scorer, reassign ownership — then pay inside the new rules | act without the key; change the deployed code — the wasm is immutable, and `node scripts/verify-wasm.mjs` proves exactly which code that is |
+| **the demo server** | it holds **both** the agent and owner seeds (`.env.testnet`, published on purpose), so: full owner powers above, plus it can refuse or reorder API requests | rewrite the contract, or move USDC without a passing on-ledger `__check_auth` — but it *can* first change the rules as owner, which is why the owner key's home matters most |
+
+**The honest caveat:** in this demo the owner key lives in the server's env,
+because a published testnet owner key is what makes "reset the demo" one
+command. On testnet nothing of value is at risk. The single most important
+change before mainnet is moving the owner key off any server and into the
+finance owner's hands — see [Path to mainnet](#path-to-mainnet).
 
 ---
 
@@ -245,6 +318,35 @@ for every contract error code, with that exact code in the diagnostics. The
 one exception is `InvalidPolicy` (#11): it fires at configuration time via a
 trap, so its test pins the refusal *and* the unchanged stored policy instead
 of a diagnostic code. Acceptance alone proves nothing.
+
+---
+
+## Path to mainnet
+
+The wasm does not change: `node scripts/verify-wasm.mjs` proves the deployed
+code byte-for-byte, and the same build deploys to mainnet. What changes:
+
+1. **Token.** Point the wallet's token allowlist at Circle's native USDC on
+   mainnet — a Stellar Asset Contract speaking the same SEP-41 interface the
+   code already uses. No new token contract, no code change.
+2. **Keys leave the server.** The owner key moves out of any hosted
+   environment into the finance owner's hands (hardware wallet, ideally
+   behind a multisig). The demo's published `.env.testnet` pattern dies
+   here. The server keeps only the agent key — and even a stolen agent key
+   is capped by the on-chain policy, which is the whole point.
+3. **Real rent, real fees.** Accounts need XLM minimum balances, contract
+   instances pay 30-day storage rent (budget for renewals), tx fees are XLM.
+   Rough order: tens of XLM for the entire deployment.
+4. **Production rail.** MPP charge moves from testnet to live coordinates;
+   the flow (challenge → credential → enforce → broadcast → receipt) is
+   unchanged.
+5. **Operations.** Failover RPC, monitoring keyed on the refusal codes (every
+   refusal is a stable error code, so alerting is trivial), and no published
+   secrets anywhere.
+
+Unchanged: the gate order, the scorer rules S1–S4, the one-page UI, and
+every test. The recipe in [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md)
+reruns against `--network mainnet` as-is.
 
 ---
 
