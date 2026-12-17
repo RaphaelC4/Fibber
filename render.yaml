@@ -1,0 +1,52 @@
+# Fibber — Render blueprint: the hosted demo a judge can open without cloning.
+#
+# Deploy: Render dashboard → New → Blueprint → pick this repo.
+# Render reads this file; every env var below is already filled with the
+# published TESTNET demo values (identical to server/.env.testnet — same
+# deliberate exposure, same testnet-only scope, see that file's header).
+# PORT is intentionally absent: Render injects its own and the server reads it.
+#
+# Free instance: sleeps after ~15 min idle, first request wakes it (~30–60 s).
+
+services:
+  - type: web
+    name: fibber-demo
+    runtime: node
+    rootDir: server
+    plan: free
+    nodeVersion: 22.14.0
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      # HMAC secret binding MPP payment challenges (>= 32 chars).
+      - key: MPP_SECRET_KEY
+        value: eb7d79d7fc2a411cc743b9feac9690f7e83b9bcf265bc7c897bdc0a4e4a59a03
+      - key: SOROBAN_RPC_URL
+        value: https://soroban-testnet.stellar.org
+      # The server hard-refuses anything except testnet.
+      - key: STELLAR_NETWORK
+        value: testnet
+      - key: ACCOUNT_ID
+        value: CAI43NYELRN2HZO7PVEBIJDEQ2NYBNVPVWENMDT2XKX7GUXVXZ565HZJ
+      - key: SCORER_ID
+        value: CAQDU6NRFEWHXDBL6QUE3UAMV4UQCL2LZT6DFYVEQ622L27QCT5ZSVQW
+      - key: USDC_CONTRACT
+        value: CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA
+      - key: STELLAR_RECIPIENT
+        value: GD7AFNRJPWN5VQYWMXULUCJHTHUNJBK7WKRJX7HKCR6L3GSCZJ5SDKYM
+      - key: USDC_DECIMALS
+        value: "7"
+      - key: DEMO_PRICE
+        value: "0.01"
+      - key: AGENT_MAX
+        value: "10"
+      # Agent seed: signs fees + delegate authorizations (policy-capped).
+      - key: AGENT_SECRET
+        value: SDCBO3UJCUS4NZE3Z5DJZ5JGWQQ3FE2HPUACZVR4W4UJBYL32MZM2GD4
+      # Owner seed: powers only the full-demo arc's admin flips (set_policy /
+      # wallet pause / scorer pause) on testnet. Without it the arc answers
+      # 503 and single payments still work — fail-closed, see /api/demo.
+      - key: OWNER_SECRET
+        value: SC27TBHMRV44CNXM5U4SSD27FQ3RAXBC7YCM76T3X7LXRRMMLLAONIYX
