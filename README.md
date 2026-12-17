@@ -19,7 +19,7 @@ everywhere: an error is a refusal, never a pass.
 ## Quick start (one copy-paste)
 
 ```sh
-git clone https://github.com/RaphaelC4/Fibber- fibber && cd fibber/server   # Node 22+
+git clone https://github.com/RaphaelC4/Fibber fibber && cd fibber/server   # Node 22+
 cp .env.testnet .env        # published TESTNET demo credentials — see why below
 npm install
 npm start                   # http://localhost:8787

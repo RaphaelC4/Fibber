@@ -18,7 +18,7 @@ veto power over every payment.
 
 ## Links
 
-- GitHub: https://github.com/RaphaelC4/Fibber- (pushing ~Dec 25–26; repo root
+- GitHub: https://github.com/RaphaelC4/Fibber (repo root
   is `fibber/` — the explicit `fibber` clone dir below keeps `cd fibber/server`
   working with the repo's name)
 - Testnet contracts + every tx hash: `scripts/DEPLOYMENT.md`
@@ -145,7 +145,7 @@ payments roll out of the window after 24 h.
 ## One-command demo
 
 ```sh
-git clone https://github.com/RaphaelC4/Fibber- fibber && cd fibber/server
+git clone https://github.com/RaphaelC4/Fibber fibber && cd fibber/server
 cp .env.testnet .env    # published TESTNET credentials, on purpose
 npm install && npm start # http://localhost:8787
 ```

@@ -23,7 +23,7 @@ spending, guardrails against unexpected spending.*
 
 ## Goal & CTA
 - Goal: viewer believes the gate is real and is on-chain.
-- CTA: `git clone <GITHUB_URL>` → `cd fibber/server && npm install && npm start`.
+- CTA: `git clone https://github.com/RaphaelC4/Fibber` → `cd fibber/server && npm install && npm start`.
 
 ## Constraints (non-negotiable)
 - Testnet only, never real funds. Never call the rule-based scorer "AI".
