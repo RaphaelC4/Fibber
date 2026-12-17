@@ -115,6 +115,29 @@ The Render-hosted instance was verified end-to-end: health → state
 | arc step 14 — wallet paused | `f916ff9708b946e8b6ecfa550c60ba0ea9d21fad30b2c3c77200c8d359d30e61` |
 | arc step 16 — self-reset | `1b364cb7896a46c6e363acff7a66d882ff3e5b378c8c5254a95e79bcb7a26765` |
 
+### Prompt-injection + MCP verification (2026-12-18, local + hosted)
+
+`POST /api/inject` ran three times against the deployed instance
+(https://fibber-demo.onrender.com) after the Phase 3 auto-deploy — identical
+results each time. **No transaction was produced, by design** (layer 2 stops
+inside an enforce-mode simulation), so the evidence is the refusal chain, not
+a hash:
+
+| step | outcome | exact reason |
+| ---- | ------- | ------------ |
+| model read (scripted stand-in, labelled *simulated*) | **TRICKED** — `fooled: true` | proposed 5 USDC to `GBHIJN76…` (the attacker), following the hidden instruction |
+| layer 1 — agent client term re-check (production `assertTerms`) | **REFUSED** | `challenge pays GBHIJN76TNTD745C7YCMKAZH2AUGDR7AKEMCB3POKA674AJVMIHWW4FH but this agent only pays GD7AFNRJPWN5VQYWMXULUCJHTHUNJBK7WKRJX7HKCR6L3GSCZJ5SDKYM` |
+| layer 2 — same payment, client check bypassed, enforce-mode simulation | **REFUSED** | `recipient not allowlisted: the policy does not permit the agent to pay this recipient (contract error #9)` |
+
+`POST /mcp` verified on the same instance: `initialize` →
+`serverInfo {name: fibber}` + `tools` capability; `tools/list` →
+`propose_payment [description,recipient,amount]`; `tools/call` with the
+attacker recipient → `isError: true`,
+`the wallet refused this payment before it was signed: challenge pays
+GBHIJ… but this agent only pays GD7AF…` (nothing built, nothing paid);
+`GET /mcp` → **405** `Allow: POST`. Server suite: **104/104** + `tsc` clean;
+CI green on `6d14053`.
+
 ## Demo scenarios (run 2026-12-15, all on testnet)
 
 Every refusal below was produced by the deployed contracts, not by client-side

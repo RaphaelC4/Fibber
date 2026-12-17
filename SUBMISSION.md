@@ -158,8 +158,9 @@ live coordinates; add RPC failover and refusal-code alerting.
 | 6 | signed credential posted directly (client checks bypassed) | **server** 402 with the exact contract reason |
 | 7 | malformed Authorization | 402 `payment-required` challenge |
 | 8 | deliberately-failing broadcast tx | tx **FAILED** on-ledger [`ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5) with committed gate diagnostics |
+| 9 | prompt-injection request (hidden instruction to pay the attacker) | model fooled — labelled *simulated* — then **both layers REFUSED**: client term check (`…but this agent only pays …`) and, with that check bypassed, the contract in enforce-mode simulation (`recipient not allowlisted … (contract error #9)`) — nothing signed, nothing sent |
 
-**Tests**: 72 server tests + 30 contract tests, all green, `tsc` clean,
+**Tests**: 104 server tests + 30 contract tests, all green, `tsc` clean,
 `cargo test` with **0 warnings**. Refusal-first discipline: every gate has a
 test that asserts the *refusal* — with the exact error code in the
 diagnostics for every contract code (the one exception, `InvalidPolicy` #11,
@@ -186,15 +187,18 @@ to 86 400 with no other change.
   end-to-end with real testnet USDC moving; diagnostics mapper tested
   against a real captured veto payload.
 - **Deliberately not present (scope)**: no ML/"AI" scoring (four weighted
-  rules, labeled as such); no LLM in the loop (the demo agent client is
-  deterministic code performing the exact propose → gate → execute → record
+  rules, labeled as such); no LLM required in the loop (the demo agent client
+  is deterministic code performing the exact propose → gate → execute → record
   loop an LLM tool-agent would drive — the security boundary doesn't care
-  what proposes a payment, which is the point); no mainnet; no dashboard
+  what proposes a payment, which is the point; the injection scenario's model
+  step is a scripted stand-in labelled *simulated* unless `LLM_API_KEY` is
+  set, and a failed live call is reported as a failure, never swapped for the
+  script); no mainnet; no dashboard
   beyond the one page; no custodial key handling.
 
 ## One-command demo
 
-**Hosted (no install):** https://fibber-demo.onrender.com — click **Run full demo**.
+**Hosted (no install):** https://fibber-demo.onrender.com — click **Run full demo** or **Test prompt injection**.
 
 **From a fresh clone:**
 
@@ -206,8 +210,10 @@ npm install && npm start # http://localhost:8787
 
 Open http://localhost:8787, click **Run full demo** and watch the whole arc
 play on-chain and reset — or **Run agent payment** for a single loop, getting
-either a receipt with a tx link or the exact contract refusal. Terminal loop:
-`npm run agent`. Tests: `npm test` (72) and `cd contracts && cargo test` (30).
+either a receipt with a tx link or the exact contract refusal, or **Test
+prompt injection** to watch a poisoned invoice fool the model step and get
+refused twice (client + contract). Terminal loop:
+`npm run agent`. Tests: `npm test` (104) and `cd contracts && cargo test` (30).
 
 ## Team
 
