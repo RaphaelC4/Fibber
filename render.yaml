@@ -14,12 +14,15 @@ services:
     runtime: node
     rootDir: server
     plan: free
-    nodeVersion: 22.14.0
     buildCommand: npm ci
     startCommand: npm start
     healthCheckPath: /api/health
-    autoDeploy: true
+    autoDeployTrigger: commit
     envVars:
+      # Node version (Render has no nodeVersion field — this is the way).
+      # Pinned to the same major CI tests on.
+      - key: NODE_VERSION
+        value: "22.14.0"
       # HMAC secret binding MPP payment challenges (>= 32 chars).
       - key: MPP_SECRET_KEY
         value: eb7d79d7fc2a411cc743b9feac9690f7e83b9bcf265bc7c897bdc0a4e4a59a03
