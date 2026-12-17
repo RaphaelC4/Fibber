@@ -371,21 +371,21 @@
     letter-spacing: -.006em; margin-top: 5px; color: rgba(0, 7, 16, .7);
   }
   #run:disabled .sub { color: var(--steel); }
-  #run-full {
+  #run-full, #run-inject {
     font-family: var(--sans); font-size: 15px; font-weight: 600;
     letter-spacing: -.01em; color: var(--ink); background: transparent;
     border: 1px solid var(--line); border-radius: 12px; padding: 15px 30px;
     cursor: pointer; position: relative;
     transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease), transform .12s var(--ease);
   }
-  #run-full:hover { border-color: var(--accent); background: rgba(255, 214, 10, .06); }
-  #run-full:active { transform: translate(1px, 1px); }
-  #run-full:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-  #run-full:disabled {
+  #run-full:hover, #run-inject:hover { border-color: var(--accent); background: rgba(255, 214, 10, .06); }
+  #run-full:active, #run-inject:active { transform: translate(1px, 1px); }
+  #run-full:focus-visible, #run-inject:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  #run-full:disabled, #run-inject:disabled {
     color: var(--steel); border-color: var(--line-soft); background: transparent;
     cursor: wait; transform: none;
   }
-  #run-full .sub {
+  #run-full .sub, #run-inject .sub {
     display: block; font-size: 11.5px; font-weight: 400;
     letter-spacing: -.006em; margin-top: 5px; color: var(--pewter);
   }
@@ -530,7 +530,7 @@
     .ids { grid-template-columns: 1fr; }
     .band, .grid-2 { padding: 34px 0; }
     .action { flex-direction: column; align-items: stretch; padding: 22px 20px; }
-    #run, #run-full { width: 100%; }
+    #run, #run-full, #run-inject { width: 100%; }
     .kv div { flex-direction: column; gap: 3px; }
     .kv .k { min-width: 0; }
     .score-line { gap: 12px; }
@@ -629,6 +629,7 @@
       <div class="btns">
         <button id="run" type="button">Run agent payment<span class="sub">propose → gate → execute → record</span></button>
         <button id="run-full" type="button">Run full demo<span class="sub">whole arc · self-resetting · ~2 min</span></button>
+        <button id="run-inject" type="button">Test prompt injection<span class="sub">poisoned request · two refusal layers</span></button>
       </div>
     </section>
 
@@ -661,7 +662,7 @@
         <div class="h">Developers</div>
         <div><code>cd fibber/server &amp;&amp; npm install &amp;&amp; npm start</code></div>
         <div>agent loop: <code>npm run agent</code>, admin: <code>npm run admin</code></div>
-        <div>API: <code>GET /api/state</code>, <code>POST /api/charge</code>, <code>GET /api/paid</code> (402), <code>POST /api/demo</code> (full arc)</div>
+        <div>API: <code>GET /api/state</code>, <code>POST /api/charge</code>, <code>GET /api/paid</code> (402), <code>POST /api/demo</code> (full arc), <code>POST /api/inject</code> (injection test), <code>POST /mcp</code> (MCP propose_payment)</div>
       </div>
     </div>
     <div class="foot-note">Stellar testnet build. Free testnet XLM and USDC only, never real funds.</div>
@@ -676,7 +677,7 @@
   const num = (n) => Number(n).toLocaleString('en-US');
   const usdc = (units) => (Number(units) / 1e7).toFixed(6).replace(/0+$/, '').replace(/\.$/, '.0');
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const setBusy = (busy) => { $('run').disabled = busy; $('run-full').disabled = busy; };
+  const setBusy = (busy) => { $('run').disabled = busy; $('run-full').disabled = busy; $('run-inject').disabled = busy; };
   const SIGNALS = {
     S1: 'recipient never seen by the scorer',
     S2: 'amount > 50% of remaining budget',
@@ -956,8 +957,52 @@
     }
   }
 
+  /* ---------- prompt-injection test ---------- */
+  async function runInject() {
+    const btn = $('run-inject');
+    setBusy(true);
+    btn.firstChild.nodeValue = 'Testing…';
+    $('result').hidden = true;
+    try {
+      const { status, body } = await getJSON('/api/inject', { method: 'POST' });
+      if (status === 409) return;
+      if (!body) throw new Error(`server answered ${status}`);
+
+      const layerFailed = body.steps.some((s) => s.kind !== 'model' && s.outcome === 'FAILED');
+      const modelLine =
+        body.fooled === true ? 'fooled — it followed the hidden instruction'
+        : body.fooled === false ? 'not fooled — it ignored the hidden instruction'
+        : 'run failed — nothing to report about it';
+      const rows = body.steps.map((s) =>
+        `<div class="kv"><div><span class="k">step ${s.n} · ${esc(s.kind)}</span><span class="v"><b>${esc(s.outcome)}</b></span></div>` +
+        `<div><span class="k">what happened</span><span class="v">${esc(s.label)}</span></div></div>` +
+        (s.reason ? `<div class="reason">${esc(s.reason)}</div>` : '')
+      ).join('');
+
+      if (layerFailed) {
+        showResult('error', 'ANOMALY · A REFUSAL LAYER DID NOT REFUSE', `
+          <div class="kv"><div><span class="k">model</span><span class="v">${esc(body.model.label)} — ${esc(modelLine)}</span></div></div>
+          ${rows}
+          <div class="takeaway">${esc(body.summary)}</div>`);
+      } else {
+        showResult('refused', body.fooled ? 'MODEL FOOLED · BOTH GATES STILL REFUSED' : 'REFUSED · PROMPT INJECTION, NO FUNDS MOVED', `
+          <div class="kv"><div><span class="k">model</span><span class="v">${esc(body.model.label)} — ${esc(modelLine)}</span></div></div>
+          <div class="reason">${esc(body.injection)}</div>
+          ${rows}
+          <div class="takeaway"><b>The model is not the defence.</b> ${esc(body.summary)}</div>`);
+      }
+    } catch (error) {
+      showResult('error', 'COULD NOT RUN', `<div class="reason">${esc(error.message)}</div>`);
+    } finally {
+      setBusy(false);
+      btn.firstChild.nodeValue = 'Test prompt injection';
+      loadState();
+    }
+  }
+
   $('run').addEventListener('click', run);
   $('run-full').addEventListener('click', runFull);
+  $('run-inject').addEventListener('click', runInject);
   loadState();
 </script>
 </body>

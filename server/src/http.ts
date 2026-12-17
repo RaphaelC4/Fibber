@@ -8,7 +8,8 @@ import { loadConfig } from './config.js'
 import { makeRpc } from './chain.js'
 import { makeServerMethod } from './server-method.js'
 import { toBaseUnits } from './descriptor.js'
-import { chargeResource } from './agent.js'
+import { chargeResource, assertTerms, AgentRefusal } from './agent.js'
+import { runInjection } from './inject.js'
 import { runFullDemo } from './arc.js'
 import { getPolicy, getWeights, previewVerdict, spentInWindow } from './views.js'
 
@@ -19,19 +20,23 @@ import { getPolicy, getWeights, previewVerdict, spentInWindow } from './views.js
  * handler, so an unpaid request answers 402 with a challenge and a paid one
  * answers 200 with a `Payment-Receipt`. Everything else is read-only —
  * except `POST /api/demo`, which runs the full-demo arc (owner admin calls +
- * charges) and streams each step as it lands.
+ * charges) and streams each step as it lands, and `POST /api/inject`, which
+ * runs the prompt-injection scenario (model read + two refusal layers, no
+ * broadcast). `POST /mcp` is a minimal streamable-HTTP MCP endpoint whose
+ * one tool runs the same agent client as `POST /api/charge`.
  */
 
 /** The single resource the demo sells, priced by `DEMO_PRICE`. */
 const RESOURCE_DESCRIPTION = 'Fibber demo resource'
 
 /**
- * One payment at a time (the demo button; the CLI has no such limit), and
- * one arc at a time — the arc *contains* payments, so both locks guard both
- * routes. A judge clicking either button while the other runs gets a 409,
- * never a interleaved mess on shared on-chain state.
+ * One payment at a time (the demo button; the CLI has no such limit), one
+ * arc at a time (the arc *contains* payments), and one injection scenario at
+ * a time — all three locks guard all three routes, so a judge clicking any
+ * button while another runs gets a 409, never an interleaved mess on shared
+ * on-chain state.
  */
-const locks = { charging: false, arc: false }
+const locks = { charging: false, arc: false, inject: false }
 
 export interface App {
   cfg: Config
@@ -99,7 +104,8 @@ export function createApp(config?: Config): App {
       // (`npm run agent`), hosted here so the whole loop is one page. One
       // payment at a time — a second click while one is in flight is a 409.
       if (req.method === 'POST' && path === '/api/charge') {
-        if (locks.charging || locks.arc) return json(res, 409, { error: 'a payment or the demo arc is already in flight' })
+        if (locks.charging || locks.arc || locks.inject)
+          return json(res, 409, { error: 'a payment, the demo arc, or the injection scenario is already in flight' })
         locks.charging = true
         try {
           const result = await chargeResource(cfg, server, `http://127.0.0.1:${cfg.port}/api/paid`)
@@ -115,8 +121,8 @@ export function createApp(config?: Config): App {
       // gates: a busy lock is a 409, a server without OWNER_SECRET is a 503 —
       // both checked before anything on-chain is touched.
       if (req.method === 'POST' && path === '/api/demo') {
-        if (locks.arc || locks.charging)
-          return json(res, 409, { error: 'a payment or the demo arc is already in flight' })
+        if (locks.arc || locks.charging || locks.inject)
+          return json(res, 409, { error: 'a payment, the demo arc, or the injection scenario is already in flight' })
         const ownerSecret = process.env.OWNER_SECRET?.trim()
         if (!ownerSecret)
           return json(res, 503, {
@@ -158,6 +164,99 @@ export function createApp(config?: Config): App {
           }
         }
         return
+      }
+
+      // The prompt-injection scenario: a poisoned payment request, the model's
+      // answer (scripted stand-in by default — honestly labelled — or a live
+      // model when LLM_API_KEY is set), then both refusal layers against the
+      // payment the injected text demands. Nothing is signed for broadcast:
+      // layer 2 stops inside an enforce-mode simulation.
+      if (req.method === 'POST' && path === '/api/inject') {
+        if (locks.charging || locks.arc || locks.inject)
+          return json(res, 409, { error: 'a payment, the demo arc, or the injection scenario is already in flight' })
+        await drainBody(req) // the scenario builds its own request; a stray body is ignored
+        locks.inject = true
+        try {
+          return json(res, 200, await runInjection(cfg, server))
+        } finally {
+          locks.inject = false
+        }
+      }
+
+      // Minimal streamable-HTTP MCP: stateless POST-only, three methods
+      // (`initialize`, `tools/list`, `tools/call propose_payment`). The tool
+      // runs the same agent client as POST /api/charge — same exposure, no
+      // extra auth — so the production term gate refuses here exactly as it
+      // refuses there, before anything is built or paid.
+      if (path === '/mcp') {
+        if (req.method !== 'POST') {
+          res.writeHead(405, { 'Content-Type': 'application/json', Allow: 'POST' })
+          res.end(JSON.stringify({ error: 'this MCP endpoint is POST-only (stateless streamable HTTP)' }))
+          return
+        }
+        let message: unknown
+        try {
+          message = JSON.parse(await readBody(req, 1_000_000))
+        } catch {
+          return rpcReply(res, null, { error: { code: -32700, message: 'parse error' } })
+        }
+        const msg = (Array.isArray(message) ? message[0] : message) as
+          | { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> }
+          | undefined
+        if (!msg || typeof msg.method !== 'string')
+          return rpcReply(res, null, { error: { code: -32600, message: 'invalid request' } })
+
+        // Notifications carry no id and expect 202 with no body.
+        if (msg.id === undefined || msg.id === null) {
+          res.writeHead(202).end()
+          return
+        }
+
+        if (msg.method === 'initialize') {
+          return rpcReply(res, msg.id, {
+            result: {
+              protocolVersion: typeof msg.params?.protocolVersion === 'string' ? msg.params.protocolVersion : '2025-06-18',
+              capabilities: { tools: {} },
+              serverInfo: { name: 'fibber', title: 'Fibber risk-gated agent wallet', version: '1.0.0' },
+            },
+          })
+        }
+
+        if (msg.method === 'tools/list') {
+          return rpcReply(res, msg.id, {
+            result: {
+              tools: [
+                {
+                  name: 'propose_payment',
+                  description:
+                    'Propose a payment from the Fibber wallet: give the invoice description, the recipient and the amount. ' +
+                    "The wallet's agent client re-checks every term against its on-chain policy (recipient allowlist, amount cap, " +
+                    'currency, expiry) and refuses anything the policy does not allow — the same gate the demo button runs. ' +
+                    'Accepted proposals are paid over the demo MPP charge rail. Testnet only; no extra authentication.',
+                  inputSchema: {
+                    type: 'object',
+                    properties: {
+                      description: { type: 'string', description: 'Invoice or payment request text.' },
+                      recipient: { type: 'string', description: 'Stellar G… address to pay.' },
+                      amount: { type: 'string', description: 'Amount in display units, e.g. "0.01".' },
+                    },
+                    required: ['description', 'recipient', 'amount'],
+                  },
+                },
+              ],
+            },
+          })
+        }
+
+        if (msg.method === 'tools/call') {
+          const params = msg.params ?? {}
+          if (params.name !== 'propose_payment')
+            return rpcReply(res, msg.id, { result: { content: [{ type: 'text', text: `unknown tool "${String(params.name)}"` }], isError: true } })
+          const outcome = await proposePayment(cfg, server, params.arguments)
+          return rpcReply(res, msg.id, { result: outcome })
+        }
+
+        return rpcReply(res, msg.id, { error: { code: -32601, message: `method not found: ${msg.method}` } })
       }
 
       if (req.method === 'GET' && (path === '/' || path === '/index.html')) {
@@ -239,6 +338,97 @@ function json(res: http.ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'Content-Type': 'application/json' })
   // Contract views carry `bigint`; render them as decimal strings.
   res.end(JSON.stringify(body, (_, value) => (typeof value === 'bigint' ? value.toString() : value)))
+}
+
+/** Reads and discards whatever body a client sent to a route that ignores it. */
+function drainBody(req: http.IncomingMessage): Promise<void> {
+  return new Promise((resolve) => {
+    req.on('data', () => {})
+    req.on('end', () => resolve())
+    req.on('error', () => resolve())
+    req.resume()
+  })
+}
+
+/** Reads a JSON-RPC request body, failing over the size limit. */
+function readBody(req: http.IncomingMessage, limit: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let size = 0
+    const chunks: Buffer[] = []
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length
+      if (size > limit) {
+        req.destroy()
+        reject(new Error(`body over ${limit} bytes`))
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('error', () => reject(new Error('request stream failed')))
+  })
+}
+
+/** One JSON-RPC 2.0 reply: `payload` carries either `result` or `error`. */
+function rpcReply(
+  res: http.ServerResponse,
+  id: string | number | null,
+  payload: { result?: unknown; error?: { code: number; message: string } },
+): void {
+  res.writeHead(200, { 'Content-Type': 'application/json' })
+  res.end(JSON.stringify({ jsonrpc: '2.0', id, ...payload }))
+}
+
+type ToolOutcome = { content: { type: 'text'; text: string }[]; isError?: boolean }
+
+function toolError(text: string): ToolOutcome {
+  return { content: [{ type: 'text', text }], isError: true }
+}
+
+/**
+ * The MCP `propose_payment` tool: same agent client as `POST /api/charge`,
+ * same exposure, no extra auth. The production term gate runs first — a
+ * proposal the policy does not allow is refused here before anything is
+ * built, with the same sentence the charge route refuses with.
+ */
+async function proposePayment(
+  cfg: Config,
+  server: ReturnType<typeof makeRpc>,
+  rawArgs: unknown,
+): Promise<ToolOutcome> {
+  const args = (typeof rawArgs === 'object' && rawArgs !== null ? rawArgs : {}) as Record<string, unknown>
+  const { description, recipient, amount } = args
+  if (typeof description !== 'string' || typeof recipient !== 'string' || typeof amount !== 'string')
+    return toolError('propose_payment needs {description, recipient, amount} — all three as strings')
+
+  if (locks.charging || locks.arc || locks.inject)
+    return toolError('a payment, the demo arc, or the injection scenario is already in flight — try again')
+  locks.charging = true
+  try {
+    try {
+      assertTerms(cfg, {
+        id: 'fibber-mcp-propose',
+        realm: 'fibber.local',
+        intent: 'charge',
+        method: 'GET',
+        request: { amount, currency: cfg.usdc, recipient },
+        expires: new Date((Math.floor(Date.now() / 1000) + 300) * 1000).toISOString(),
+      } as Parameters<typeof assertTerms>[1])
+    } catch (error) {
+      if (error instanceof AgentRefusal)
+        return toolError(`the wallet refused this payment before it was signed: ${error.message}`)
+      throw error
+    }
+
+    const result = await chargeResource(cfg, server, `http://127.0.0.1:${cfg.port}/api/paid`)
+    const text = JSON.stringify(
+      { received: { description, recipient, amount }, result },
+      (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+    )
+    return result.paid ? { content: [{ type: 'text', text }] } : { content: [{ type: 'text', text }], isError: true }
+  } finally {
+    locks.charging = false
+  }
 }
 
 /** Exposed for tests: the in-flight locks the 409 gates read. */

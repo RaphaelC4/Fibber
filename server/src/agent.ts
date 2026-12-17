@@ -65,7 +65,7 @@ function refuse(message: string): never {
 }
 
 /** Re-checks the challenge's terms against this deployment before signing. */
-function assertTerms(cfg: Config, challenge: Challenge.Challenge): { amount: bigint; expiresSeconds: number } {
+export function assertTerms(cfg: Config, challenge: Challenge.Challenge): { amount: bigint; expiresSeconds: number } {
   const request = challenge.request as { amount?: unknown; currency?: unknown; recipient?: unknown }
   if (!challenge.expires) refuse('challenge carries no expiry: a payment without a deadline could be replayed')
 
