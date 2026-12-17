@@ -13,13 +13,21 @@ contract** that has veto power over **every** payment. Score at or above
 threshold → refused. Scorer paused or unreachable → refused. Fail-closed
 everywhere: an error is a refusal, never a pass.
 
+> **▶ Live demo: https://fibber-demo.onrender.com** — no install; open it and
+> click **Run full demo**. (Free instance: after ~15 min idle it sleeps, so
+> the first load takes ~30–60 s to wake.)
+>
 > **Stellar testnet only — no real funds anywhere.** Every contract ID, tx hash
 > and scenario below is live on testnet and recorded in
 > [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md).
 
 ---
 
-## Quick start (one copy-paste)
+## Quick start
+
+Fastest: open **https://fibber-demo.onrender.com** and click **Run full demo**.
+
+Or run the same server locally — one copy-paste:
 
 ```sh
 git clone https://github.com/RaphaelC4/Fibber fibber && cd fibber/server   # Node 22+
@@ -302,8 +310,9 @@ mistakable for "paid".
 - the MPP charge rail end-to-end: challenge → credential → enforce simulation →
   broadcast → receipt, with real testnet USDC moving in scenarios 1's txs
 - **the full-demo arc**: `POST /api/demo` ran the whole 16-step choreography
-  twice back-to-back on testnet (every payment matched the contract's expected
-  answer, then reset) — see [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md)
+  three times on testnet — twice back-to-back locally, once on the hosted
+  instance — every payment matched the contract's expected answer, then reset
+  (hashes in [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md))
 - **72 server tests** (refusal-first: every gate has a test that proves
   *refusal*, not just acceptance) + **30 contract tests** — all green
 - the diagnostics mapper (tests use a real captured veto payload)

@@ -1,8 +1,8 @@
 # Fibber — DoraHacks submission text (Stellar Hacks: Full Orbit)
 
-Paste-ready fields for the DoraHacks submission form. Placeholder to fill at
-submission time (Dec 28): `DEMO_URL` (if a hosted demo or video is added),
-track/bounty selection.
+Paste-ready fields for the DoraHacks submission form. Fill at submission
+time (Dec 28): `DEMO_URL` = **https://fibber-demo.onrender.com** (hosted on
+Render, verified live 2026-12-17), track/bounty selection.
 
 ---
 
@@ -23,8 +23,10 @@ veto power over every payment.
   working with the repo's name)
 - Testnet contracts + every tx hash: `scripts/DEPLOYMENT.md`
 - Design of record: `SPEC.md`
-- The one-page UI ships in the repo (`server/static/index.html`); run it with
-  one command below. No hosted URL required — the demo is deliberately local.
+- **Live demo: https://fibber-demo.onrender.com** (Render free instance;
+  first load may take ~30–60 s while it wakes). The same one-page UI ships
+  in the repo (`server/static/index.html`) and runs locally with one command
+  below.
 
 ---
 
@@ -165,7 +167,8 @@ fires at configuration time via a trap, so its test pins the refusal and the
 unchanged stored policy instead). Acceptance alone proves nothing.
 
 **Full-demo arc for judges** (one click on the one page; the whole 16-step
-choreography ran twice back-to-back on testnet): a fresh window is installed,
+choreography ran three times on testnet — twice locally, once on the hosted
+demo): a fresh window is installed,
 payments 1–4 settle (scores 0–30, always below 70), payment 5 hits the
 scorer veto (budget left drops to 1× the price → S2+S3+S4 → 80 ≥ 70), the
 tight policy reaches over-budget (#7), pausing the scorer reaches fail-closed
@@ -190,6 +193,10 @@ to 86 400 with no other change.
   beyond the one page; no custodial key handling.
 
 ## One-command demo
+
+**Hosted (no install):** https://fibber-demo.onrender.com — click **Run full demo**.
+
+**From a fresh clone:**
 
 ```sh
 git clone https://github.com/RaphaelC4/Fibber fibber && cd fibber/server

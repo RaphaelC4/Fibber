@@ -86,11 +86,34 @@ Explorer: `https://stellar.expert/explorer/testnet/tx/<hash>`.
 Payments 4 and 5 were produced while engineering the broadcast refusal tx
 (SPEC §4): the wallet's gate approved them under the policy that was live at
 the time (threshold 100, then 30 < 70), so they are ordinary settled payments.
-Counting: **seventeen payments settled in total** — 1–9 from the original
-scenario runs and the clicked arc, 10–17 from the two full-demo arc runs of
-2026-12-17 (four each). Under the current 5-minute window only the most
-recent four (14–17) count: `spent_in_window = 400000`, aging to 0 within
-5 minutes of the last settlement.
+Counting: **twenty-two payments settled in total** — 1–9 from the original
+scenario runs and the clicked arc, 10–17 from two full-demo arc runs,
+18–22 from the hosted-demo verification below (one UI charge + one full arc).
+Under the current 5-minute window only the most recent four count:
+`spent_in_window = 400000`, aging to 0 within 5 minutes of the last
+settlement.
+
+### Hosted demo verification (2026-12-17, https://fibber-demo.onrender.com)
+
+The Render-hosted instance was verified end-to-end: health → state
+(window 300) → UI charge **PAID** (payment 18) → full arc **16/16 steps in
+76 s** (self-reset at the end). Every tx it produced:
+
+| what | hash |
+| ---- | ---- |
+| hosted UI charge (payment 18, ALLOW) | `af76e3502acca3ab88ca385c2cbcbc51e47cbcae3ff24e6452600eeba7691e70` |
+| arc step 1 — fresh window (1 s policy) | `e99dbb6fd74ec6fe118564d6ab78b859ae520def281b3ebeb68aaf26e49e82e6` |
+| arc payment 19 (step 2, ALLOW) | `a09f83a65071373de7b90d0cb1dc36a202d626bd56ee18cb9db693d11d8539ce` |
+| arc step 3 — demo policy restored | `438ea8eebf30f0a548d0a94089935e8883fc994cf69c2ad319d1aa93e1b7a52e` |
+| arc payment 20 (step 4, ALLOW) | `108098dd272df01928c68f6472e9689e58ca727555b86c94e8b4b98e797f60ec` |
+| arc payment 21 (step 5, ALLOW) | `21a88352dbd669ca19c6593c88d717121552974dc67e5e0df325f95e7cb30647` |
+| arc payment 22 (step 6, ALLOW) | `6f30e4a073e046c15337bd7eaf7bda2038f233f5121154a92f1ecc44ece8f425` |
+| arc step 8 — tight policy | `00b8fa59363493bd488515b5b2abcd5e8b20508d1f0a2c135ce8cdc8a4e66928` |
+| arc step 10 — demo policy restored | `65fbc395bbb2a3984c9318acffeea9855c64e1758ab6a240a5dea0974e4fa3bc` |
+| arc step 11 — scorer paused | `d1a16c234d020df16da1267db2624a98ae82d2aee1a5f34f1ad17e7f76310ce0` |
+| arc step 13 — scorer unpaused | `b12ef89859a9639e4fad176042a47558fea9ae23ffe6284ba8d17b0238f5906b` |
+| arc step 14 — wallet paused | `f916ff9708b946e8b6ecfa550c60ba0ea9d21fad30b2c3c77200c8d359d30e61` |
+| arc step 16 — self-reset | `1b364cb7896a46c6e363acff7a66d882ff3e5b378c8c5254a95e79bcb7a26765` |
 
 ## Demo scenarios (run 2026-12-15, all on testnet)
 
@@ -128,10 +151,13 @@ visible on the explorer. No funds moved — only the transaction fee.
 
 The **Run full demo** button on the one page calls `POST /api/demo`, which
 streams one NDJSON line per step. The whole 16-step choreography runs on-chain
-and **resets itself** — verified twice back-to-back on testnet 2026-12-17,
-both runs **16/16 steps matching the contract's expected answer** (run 1:
-payments `51d3746a…`, `075d9a41…`, `d36ab5a0…`, `a2499920…`; run 2:
-`1f6acecc…`, `b6f352c6…`, `ef2930d3…`, `c778aadc…`).
+and **resets itself** — verified three times on testnet 2026-12-17 (twice
+back-to-back locally, once on the hosted instance), all **16/16 steps matching
+the contract's expected answer** (local run 1: payments `51d3746a…`,
+`075d9a41…`, `d36ab5a0…`, `a2499920…`; local run 2: `1f6acecc…`,
+`b6f352c6…`, `ef2930d3…`, `c778aadc…`; hosted run: `a09f83a6…`,
+`108098dd…`, `21a88352…`, `6f30e4a0…` — full hashes in the hosted section
+under Transaction hashes).
 
 The live policy is `scripts/policy-demo.json` (budget 500 000 = five 0.01
 payments, threshold 70, **300-second rolling window**), so a judge can run it

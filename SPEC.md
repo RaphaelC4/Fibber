@@ -259,7 +259,8 @@ fibber/
 └── server/              # MPP merchant, agent client, static/ (zero-dep UI)
 ```
 
-Judge path: `git clone` → `cd fibber/server` → `cp .env.testnet .env`
+Judge path (hosted, zero install): open **https://fibber-demo.onrender.com**
+and click **Run full demo**. Or locally: `git clone` → `cd fibber/server` → `cp .env.testnet .env`
 (published testnet creds, on purpose) → `npm install` → `npm start` → open
 `http://localhost:8787` and click **Run full demo** (whole arc + self-reset;
 single loop: **Run agent payment**; terminal loop: `npm run agent`; admin:
