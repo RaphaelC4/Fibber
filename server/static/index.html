@@ -371,6 +371,66 @@
     letter-spacing: -.006em; margin-top: 5px; color: rgba(0, 7, 16, .7);
   }
   #run:disabled .sub { color: var(--steel); }
+  #run-full {
+    font-family: var(--sans); font-size: 15px; font-weight: 600;
+    letter-spacing: -.01em; color: var(--ink); background: transparent;
+    border: 1px solid var(--line); border-radius: 12px; padding: 15px 30px;
+    cursor: pointer; position: relative;
+    transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease), transform .12s var(--ease);
+  }
+  #run-full:hover { border-color: var(--accent); background: rgba(255, 214, 10, .06); }
+  #run-full:active { transform: translate(1px, 1px); }
+  #run-full:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  #run-full:disabled {
+    color: var(--steel); border-color: var(--line-soft); background: transparent;
+    cursor: wait; transform: none;
+  }
+  #run-full .sub {
+    display: block; font-size: 11.5px; font-weight: 400;
+    letter-spacing: -.006em; margin-top: 5px; color: var(--pewter);
+  }
+  .btns { display: flex; gap: 14px; flex-wrap: wrap; align-items: stretch; }
+
+  /* ---------- full-demo arc ---------- */
+  .arc {
+    margin-top: 16px; background: var(--surface); border: 1px solid var(--line);
+    border-radius: 12px; padding: 20px 26px 22px;
+  }
+  .arc-head {
+    display: flex; justify-content: space-between; align-items: baseline;
+    gap: 10px; flex-wrap: wrap; padding-bottom: 13px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .arc-head .t {
+    font-size: 12px; font-weight: 600; letter-spacing: .1em;
+    text-transform: uppercase; color: var(--ink);
+  }
+  .arc-head .s { font-family: var(--mono); font-size: 12px; color: var(--pewter); letter-spacing: 0; }
+  .arc-steps { display: grid; }
+  .arc-step {
+    display: grid; grid-template-columns: 26px 1fr auto; gap: 3px 12px;
+    font-family: var(--mono); font-size: 13px; letter-spacing: 0;
+    padding: 11px 0; border-bottom: 1px solid var(--line-soft);
+    animation: rise .35s var(--ease) both;
+  }
+  .arc-step:last-child { border-bottom: 0; padding-bottom: 2px; }
+  .arc-step .n { color: var(--pewter); }
+  .arc-step .lbl { color: var(--ink); font-weight: 500; }
+  .arc-step.setup .lbl, .arc-step.reset .lbl { color: var(--steel); font-weight: 400; }
+  .arc-step .st {
+    justify-self: end; align-self: center;
+    font-family: var(--sans); font-size: 10.5px; font-weight: 700;
+    letter-spacing: .1em; padding: 3px 8px; border: 1px solid; border-radius: 6px;
+  }
+  .arc-step .st.PAID { color: var(--allow); border-color: rgba(52, 211, 153, .45); background: rgba(52, 211, 153, .08); }
+  .arc-step .st.REFUSED { color: var(--veto); border-color: rgba(251, 113, 133, .45); background: rgba(251, 113, 133, .08); }
+  .arc-step .st.APPLIED { color: var(--steel); border-color: var(--line); background: var(--deep); }
+  .arc-step .st.FAILED { color: var(--warn); border-color: rgba(251, 191, 36, .45); background: rgba(251, 191, 36, .08); }
+  .arc-step .why {
+    grid-column: 2 / -1; color: var(--graphite);
+    font-size: 12.5px; line-height: 1.65; word-break: break-word;
+  }
+  .arc-step .why a { color: var(--accent); }
 
   /* ---------- result ---------- */
   .result {
@@ -470,7 +530,7 @@
     .ids { grid-template-columns: 1fr; }
     .band, .grid-2 { padding: 34px 0; }
     .action { flex-direction: column; align-items: stretch; padding: 22px 20px; }
-    #run { width: 100%; }
+    #run, #run-full { width: 100%; }
     .kv div { flex-direction: column; gap: 3px; }
     .kv .k { min-width: 0; }
     .score-line { gap: 12px; }
@@ -566,12 +626,23 @@
         <div><span id="price">—</span> <span class="per">per payment, agent cap <b id="cap">—</b></span></div>
         <span class="hint">signed with the agent key · <b>the wallet contract runs the gate</b></span>
       </div>
-      <button id="run" type="button">Run agent payment<span class="sub">propose → gate → execute → record</span></button>
+      <div class="btns">
+        <button id="run" type="button">Run agent payment<span class="sub">propose → gate → execute → record</span></button>
+        <button id="run-full" type="button">Run full demo<span class="sub">whole arc · self-resetting · ~2 min</span></button>
+      </div>
     </section>
 
     <section class="result" id="result" hidden aria-live="polite">
       <div class="head" id="result-head"></div>
       <div class="body" id="result-body"></div>
+    </section>
+
+    <section class="arc" id="arc" hidden aria-live="polite">
+      <div class="arc-head">
+        <span class="t">Full demo arc — every step on-chain, then reset</span>
+        <span class="s" id="arc-status">—</span>
+      </div>
+      <div class="arc-steps" id="arc-steps"></div>
     </section>
   </div>
 </section>
@@ -590,7 +661,7 @@
         <div class="h">Developers</div>
         <div><code>cd fibber/server &amp;&amp; npm install &amp;&amp; npm start</code></div>
         <div>agent loop: <code>npm run agent</code>, admin: <code>npm run admin</code></div>
-        <div>API: <code>GET /api/state</code>, <code>POST /api/charge</code>, <code>GET /api/paid</code> (402)</div>
+        <div>API: <code>GET /api/state</code>, <code>POST /api/charge</code>, <code>GET /api/paid</code> (402), <code>POST /api/demo</code> (full arc)</div>
       </div>
     </div>
     <div class="foot-note">Stellar testnet build. Free testnet XLM and USDC only, never real funds.</div>
@@ -604,6 +675,8 @@
   const shortAddr = (a) => (a.length > 12 ? a.slice(0, 6) + '…' + a.slice(-6) : a);
   const num = (n) => Number(n).toLocaleString('en-US');
   const usdc = (units) => (Number(units) / 1e7).toFixed(6).replace(/0+$/, '').replace(/\.$/, '.0');
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const setBusy = (busy) => { $('run').disabled = busy; $('run-full').disabled = busy; };
   const SIGNALS = {
     S1: 'recipient never seen by the scorer',
     S2: 'amount > 50% of remaining budget',
@@ -776,7 +849,7 @@
 
   async function run() {
     const btn = $('run');
-    btn.disabled = true;
+    setBusy(true);
     btn.firstChild.nodeValue = 'Gate running…';
     $('result').hidden = true;
     try {
@@ -812,13 +885,79 @@
     } catch (error) {
       showResult('error', 'COULD NOT RUN', `<div class="reason">${error.message}</div>`);
     } finally {
-      btn.disabled = false;
+      setBusy(false);
       btn.firstChild.nodeValue = 'Run agent payment';
       loadState();
     }
   }
 
+  /* ---------- full-demo arc ---------- */
+  function appendArcStep(step) {
+    const el = document.createElement('div');
+    el.className = 'arc-step ' + step.kind;
+    const why = [];
+    if (step.reason) why.push(esc(step.reason));
+    if (step.score !== undefined && step.score !== null) {
+      why.push(`score ${step.score}${step.reasons && step.reasons.length ? ' · ' + step.reasons.join(' ') : ''}`);
+    } else if (step.kind === 'refused') {
+      why.push('no verdict — scorer paused, the wallet fails closed');
+    }
+    if (step.tx) why.push(`<a href="${explorer('tx', step.tx)}" target="_blank" rel="noopener">tx</a>`);
+    el.innerHTML =
+      `<span class="n">${step.n}</span>` +
+      `<span class="lbl">${esc(step.label)}</span>` +
+      `<span class="st ${step.outcome}">${step.outcome}</span>` +
+      (why.length ? `<span class="why">${why.join(' · ')}</span>` : '');
+    $('arc-steps').appendChild(el);
+  }
+
+  async function runFull() {
+    const btn = $('run-full');
+    setBusy(true);
+    btn.firstChild.nodeValue = 'Arc running…';
+    $('arc').hidden = false;
+    $('arc-steps').innerHTML = '';
+    $('arc-status').textContent = 'starting…';
+    let steps = 0;
+    let failed = false;
+    try {
+      const res = await fetch('/api/demo', { method: 'POST' });
+      if (!res.ok || !res.body) {
+        const body = await res.json().catch(() => null);
+        throw new Error((body && body.error) || `server answered ${res.status}`);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i);
+          buf = buf.slice(i + 1);
+          if (!line) continue;
+          const step = JSON.parse(line);
+          appendArcStep(step);
+          steps += 1;
+          if (step.kind === 'error' || step.outcome === 'FAILED') failed = true;
+        }
+      }
+      $('arc-status').textContent = failed
+        ? `stopped after ${steps} steps — state reset`
+        : `complete · ${steps} steps · state reset`;
+    } catch (error) {
+      $('arc-status').textContent = 'stopped: ' + error.message;
+    } finally {
+      setBusy(false);
+      btn.firstChild.nodeValue = 'Run full demo';
+      loadState();
+    }
+  }
+
   $('run').addEventListener('click', run);
+  $('run-full').addEventListener('click', runFull);
   loadState();
 </script>
 </body>

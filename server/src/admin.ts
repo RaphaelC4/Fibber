@@ -1,5 +1,5 @@
 import { Address, BASE_FEE, Keypair, Operation, TransactionBuilder, nativeToScVal, rpc } from '@stellar/stellar-sdk'
-import type { xdr } from '@stellar/stellar-sdk'
+import type { Transaction, xdr } from '@stellar/stellar-sdk'
 import type { Config } from './config.js'
 import { epochSeconds, mapSimulationFailure, sleep } from './chain.js'
 import { buildDelegateAuthEntry, contractInvocation, randomNonce } from './authentry.js'
@@ -99,7 +99,59 @@ export async function adminInvoke(
   if (sent.status !== 'PENDING')
     throw new Error(`[fibber/admin] ${call.fn} rejected by the network: ${sent.status} (${hash}).`)
 
-  // Poll to a terminal state; admin calls are small and confirm quickly.
+  return pollTerminal(server, hash)
+}
+
+/**
+ * Runs one admin call on the **scorer** contract (`pause` / `unpause`).
+ *
+ * The scorer's admin functions are guarded by `admin.require_auth()` on a
+ * plain G-address (the owner), not by a contract-rooted delegate entry — so
+ * the owner signs the *transaction* directly, exactly like
+ * `stellar contract invoke --source-account owner`.
+ *
+ * Simulation runs in default mode on the unsigned transaction: the host
+ * grants the source account's `require_auth` without signatures unless asked
+ * to enforce them (verified against testnet — enforce mode on the unsigned
+ * copy fails with `Error(Auth, InvalidAction)`, default mode succeeds).
+ * The signature lands only after assembly, when the final hash exists.
+ */
+export async function scorerAdminInvoke(
+  cfg: Config,
+  server: rpc.Server,
+  ownerSecret: string,
+  fn: 'pause' | 'unpause',
+): Promise<AdminResult> {
+  const owner = Keypair.fromSecret(ownerSecret)
+  const account = await server.getAccount(owner.publicKey())
+  const maxTime = epochSeconds() + 300
+
+  const build = (): Transaction =>
+    new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: cfg.passphrase })
+      .addOperation(Operation.invokeContractFunction({ contract: cfg.scorer, function: fn, args: [] }))
+      .setTimebounds(0, maxTime)
+      .build()
+
+  const unsigned = build()
+  const simulation = await server.simulateTransaction(unsigned)
+  if (!rpc.Api.isSimulationSuccess(simulation)) {
+    const raw = rpc.Api.isSimulationError(simulation) ? simulation.error : 'simulation returned no result'
+    throw new Error(`[fibber/admin] ${cfg.scorer}.${fn} refused before broadcast: ${mapSimulationFailure(raw, simulation, cfg.wallet)}`)
+  }
+
+  const prepared = rpc.assembleTransaction(unsigned, simulation).build()
+  prepared.sign(owner)
+  const hash = Buffer.from(prepared.hash()).toString('hex')
+
+  const sent = await server.sendTransaction(prepared)
+  if (sent.status !== 'PENDING')
+    throw new Error(`[fibber/admin] ${fn} rejected by the network: ${sent.status} (${hash}).`)
+
+  return pollTerminal(server, hash)
+}
+
+/** Polls a submitted transaction to a terminal state; admin calls confirm quickly. */
+async function pollTerminal(server: rpc.Server, hash: string): Promise<AdminResult> {
   for (let i = 0; i < 45; i += 1) {
     await sleep(1_000)
     const result = await server.getTransaction(hash)

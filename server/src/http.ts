@@ -9,6 +9,7 @@ import { makeRpc } from './chain.js'
 import { makeServerMethod } from './server-method.js'
 import { toBaseUnits } from './descriptor.js'
 import { chargeResource } from './agent.js'
+import { runFullDemo } from './arc.js'
 import { getPolicy, getWeights, previewVerdict, spentInWindow } from './views.js'
 
 /**
@@ -16,14 +17,21 @@ import { getPolicy, getWeights, previewVerdict, spentInWindow } from './views.js
  *
  * `GET /api/paid` is the only place money moves: it runs the MPP charge
  * handler, so an unpaid request answers 402 with a challenge and a paid one
- * answers 200 with a `Payment-Receipt`. Everything else is read-only.
+ * answers 200 with a `Payment-Receipt`. Everything else is read-only —
+ * except `POST /api/demo`, which runs the full-demo arc (owner admin calls +
+ * charges) and streams each step as it lands.
  */
 
 /** The single resource the demo sells, priced by `DEMO_PRICE`. */
 const RESOURCE_DESCRIPTION = 'Fibber demo resource'
 
-/** One payment at a time (the demo button; the CLI has no such limit). */
-let charging = false
+/**
+ * One payment at a time (the demo button; the CLI has no such limit), and
+ * one arc at a time — the arc *contains* payments, so both locks guard both
+ * routes. A judge clicking either button while the other runs gets a 409,
+ * never a interleaved mess on shared on-chain state.
+ */
+const locks = { charging: false, arc: false }
 
 export interface App {
   cfg: Config
@@ -91,14 +99,65 @@ export function createApp(config?: Config): App {
       // (`npm run agent`), hosted here so the whole loop is one page. One
       // payment at a time — a second click while one is in flight is a 409.
       if (req.method === 'POST' && path === '/api/charge') {
-        if (charging) return json(res, 409, { error: 'a payment is already in flight' })
-        charging = true
+        if (locks.charging || locks.arc) return json(res, 409, { error: 'a payment or the demo arc is already in flight' })
+        locks.charging = true
         try {
           const result = await chargeResource(cfg, server, `http://127.0.0.1:${cfg.port}/api/paid`)
           return json(res, 200, result)
         } finally {
-          charging = false
+          locks.charging = false
         }
+      }
+
+      // The full-demo arc: plays the whole story on-chain (fresh window →
+      // 4 payments → veto → over budget → scorer paused → wallet paused →
+      // reset) and streams one NDJSON line per step as it lands. Fail-closed
+      // gates: a busy lock is a 409, a server without OWNER_SECRET is a 503 —
+      // both checked before anything on-chain is touched.
+      if (req.method === 'POST' && path === '/api/demo') {
+        if (locks.arc || locks.charging)
+          return json(res, 409, { error: 'a payment or the demo arc is already in flight' })
+        const ownerSecret = process.env.OWNER_SECRET?.trim()
+        if (!ownerSecret)
+          return json(res, 503, {
+            error:
+              'the full demo needs OWNER_SECRET in the environment (it is in the published .env.testnet — copy it to .env)',
+          })
+
+        locks.arc = true
+        try {
+          res.writeHead(200, {
+            'Content-Type': 'application/x-ndjson; charset=utf-8',
+            'Cache-Control': 'no-store',
+          })
+          const arc = runFullDemo(cfg, server, ownerSecret)
+          for await (const step of arc) res.write(`${JSON.stringify(step)}\n`)
+        } catch (error) {
+          // Never rethrow into the outer handler: headers are already sent,
+          // so a 500 here would only throw again inside the catch.
+          console.error('[fibber/demo] stream error:', error)
+          try {
+            res.write(
+              `${JSON.stringify({
+                n: 0,
+                kind: 'error',
+                label: 'arc crashed',
+                outcome: 'FAILED',
+                reason: error instanceof Error ? error.message : String(error),
+              })}\n`,
+            )
+          } catch {
+            /* client already gone — the arc's own finally still resets */
+          }
+        } finally {
+          locks.arc = false
+          try {
+            res.end()
+          } catch {
+            /* ditto */
+          }
+        }
+        return
       }
 
       if (req.method === 'GET' && (path === '/' || path === '/index.html')) {
@@ -181,6 +240,9 @@ function json(res: http.ServerResponse, status: number, body: unknown): void {
   // Contract views carry `bigint`; render them as decimal strings.
   res.end(JSON.stringify(body, (_, value) => (typeof value === 'bigint' ? value.toString() : value)))
 }
+
+/** Exposed for tests: the in-flight locks the 409 gates read. */
+export const __internals = { locks }
 
 // Only start a server when executed directly, so tests can import the factory.
 // `pathToFileURL` handles Windows paths (`file:///C:/…`), which a hand-built
