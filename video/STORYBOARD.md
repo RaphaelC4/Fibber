@@ -20,7 +20,7 @@ should hold permissions.*
 
 | # | Beat | Time | On screen | Mic line (≈) | Burned caption |
 | - | ---- | ---- | --------- | ------------ | -------------- |
-| 1 | Hook / scenario | 0:00–0:10 | Title type on abyss + the four identity chips (wallet / agent / merchant / token) | "This is Fibber. A research agent pays for its own API calls — but it never gets the wallet's key, because the wallet has no key. It's a contract." | `Agents shouldn't hold keys. They should hold permissions.` |
+| 1 | Hook / scenario | 0:00–0:10 | Title type on abyss + the four identity chips (wallet / agent / merchant / token) | "This is Fibber. A research agent needs an API call — so it pays from a wallet it can never open. No key. Just a contract." | `Agents shouldn't hold keys. They should hold permissions.` |
 | 2 | Problem | 0:10–0:22 | Original flat art: one secret key `S…` → "one prompt" → everything the key reaches, gone. Rose accents, no product yet | "Today, giving an agent spending power means handing over a secret key. One injected prompt, one mistake — and everything that key can reach is gone. No policy, no veto, no record." | `The usual way: one key. No limits. No veto.` |
 | 3 | Solution — allowed | 0:22–0:40 | The **real console**: policy panel, then cursor hits **Run agent payment** → gate pill → **PAID** receipt with tx `374232c1…` link | "So here's the other way. The owner writes the policy once, on-chain: budget, allowed token, allowed recipients, a risk threshold. The agent proposes 0.01 USDC to its allowlisted provider. The contract checks all of it, approves, and settles — that's a real testnet transaction." | `ALLOWED → policy ✓ budget ✓ allowlists ✓ scorer ✓ → PAID` |
 | 4 | **Payoff — blocked** | 0:40–0:58 | Verdict instrument: score counts to **80**, threshold marker at **70**, S2/S3/S4 lit → **REFUSED · NO FUNDS MOVED**, `contract error #2` | "Watch the next attempt. The scorer reads on-chain state: this payment eats most of the remaining budget, and it's the third this window. Score 80 — over the threshold of 70. The wallet refuses inside `__check_auth`. Nothing signed, nothing broadcast, no fees. Contract error two." | `BLOCKED → score 80 ≥ 70 → REFUSED · NO FUNDS MOVED` |
@@ -155,8 +155,10 @@ click 1 with no on-chain reset.
 ### Post
 - Burn captions from the table above (they're also printed inside each frame,
   so they're always legible even muted — DoraHacks players often mute).
-- Drop the two graded B-roll clips under frames 1–2 per the B-roll section
-  (≤ 6 s each, darkened — texture only).
+- [x] Drop the two graded B-roll clips under frames 1–2 per the B-roll section
+  (≤ 6 s each, darkened — texture only). **Done:** ripomatic-trimmed windows
+  keyboard 0.00–5.80 s, cables 11.00–16.80 s, graded ≈ −1.5 stops / 50 %
+  saturation, alpha-blended at 45 % inside `assemble.py` (BROLL).
 - Keep total ≤ 90 s.
 - Upload → paste the URL into `SUBMISSION.md` → `DEMO_URL`.
 
