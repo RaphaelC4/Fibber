@@ -5,8 +5,9 @@
 **The agent wallet that says no.**
 
 A Stellar smart account (Soroban contract) where a **human sets a spending
-policy once** — daily budget, token allowlist, recipient allowlist, risk
-threshold — and an **agent proposes payments** over one rail (MPP charge). The
+policy once** — budget per rolling window, token allowlist, recipient
+allowlist, risk threshold — and an **agent proposes payments** over one rail
+(MPP charge). The
 wallet's contract runs the policy gate *and* calls a **separate risk-scoring
 contract** that has veto power over **every** payment. Score at or above
 threshold → refused. Scorer paused or unreachable → refused. Fail-closed
@@ -27,14 +28,21 @@ npm install
 npm start                   # http://localhost:8787
 ```
 
-Open **http://localhost:8787** and click **Run agent payment**. You get either:
+Open **http://localhost:8787**. Two buttons:
 
-- **PAID** — an MPP receipt with the transaction hash and an explorer link, or
-- **REFUSED** — the *exact* contract reason, e.g.
+- **Run agent payment** — one propose → gate → execute → record loop: either
+  **PAID** (an MPP receipt with the transaction hash and an explorer link) or
+  **REFUSED** with the *exact* contract reason, e.g.
   `risk veto: … (contract error #2) — scorer returned 80/100 (S2, S3, S4)`,
-  with **no funds moved**.
+  and **no funds moved**.
+- **Run full demo** — plays the entire arc on-chain in ~2 minutes and resets
+  itself: fresh window → 4 payments settle → risk veto → over budget →
+  scorer paused (fail-closed) → wallet paused → ready to run again. Every
+  step streams into the page with its tx link, and every step is checked
+  against what the contract *must* have answered — a mismatch stops the arc
+  and shows the truth instead of carrying on.
 
-The same loop from the terminal: `npm run agent`.
+The same single-payment loop from the terminal: `npm run agent`.
 
 `.env.testnet` is committed **on purpose**: the keys inside control only this
 testnet deployment (the wallet is a *contract* — those keys cannot sign for it
@@ -78,10 +86,16 @@ contracts. Money only ever moves through the bottom path.
 
 A team whose **agents pay for APIs**: a CI bot buying compute, an ops agent
 renewing domains, a research agent buying data. One finance owner sets the
-policy **once** — daily budget, which tokens, which merchants, how risky a
-payment may be — and agents propose payments all day without ever holding a
-key that can exceed it. Anything unusual is vetoed on-chain and comes back as
-a refusal *with a reason*, not as a surprise on the company card.
+policy **once** — budget per rolling window, which tokens, which merchants,
+how risky a payment may be — and agents propose payments all day without ever
+holding a key that can exceed it. Anything unusual is vetoed on-chain and
+comes back as a refusal *with a reason*, not as a surprise on the company card.
+
+> **Demo window:** the shipped policy uses a **5-minute rolling window** so
+> judges can run the demo back-to-back — spend ages out within minutes and
+> the full-demo button resets its own state. The field is named
+> `daily_budget` in the contract; a production policy sets `window_secs` to
+> 86 400 (24 h) with no other change.
 
 ### How it compares
 
@@ -141,7 +155,7 @@ stable error code that a test pins as a *refusal* (30 contract tests):
 | 4a | agent scope: contract payment calls only, plain `transfer` only | agent only | `AgentScopeExceeded` (#6) |
 | 4b | amount parses and is non-negative | both roles | `MalformedPayment` (#3) |
 | 4c | token and recipient allowlisted | agent only | `TokenNotAllowlisted` (#8) / `RecipientNotAllowlisted` (#9) |
-| 5 | spend this window + this payment ≤ daily budget | agent only | `DailyBudgetExceeded` (#7) |
+| 5 | spend in this window + this payment ≤ `daily_budget` | agent only | `DailyBudgetExceeded` (#7) |
 | 6 | scorer reachable and not paused, **then** verdict `< risk_threshold` | every payment, both roles | `ScorerUnavailable` (#1) / `RiskVetoed` (#2) |
 | 7 | record the spend — last, so a refused payment never consumes budget | agent only | — |
 
@@ -176,9 +190,9 @@ output, every time. The demo never calls this "AI".
 | signal | condition | weight |
 | ------ | --------- | ------ |
 | **S1** | recipient never seen by the scorer | +40 |
-| **S2** | amount > 50% of remaining daily budget | +30 |
+| **S2** | amount > 50% of the budget left in this window | +30 |
 | **S3** | this would be the 3rd+ payment in the window | +30 |
-| **S4** | amount ≥ 90% of remaining daily budget | +20 |
+| **S4** | amount ≥ 90% of the budget left in this window | +20 |
 
 `score = Σ(fired signals)`, capped at 100. **`score ≥ risk_threshold` (70)
 vetoes.** The UI shows the verdict *before* you pay — the preview calls the
@@ -201,7 +215,7 @@ it is called out honestly rather than buried.
 
 | if this is compromised | what it can do | what it still cannot do |
 | ---------------------- | -------------- | ----------------------- |
-| **agent key** (stolen) | propose payments as the agent and pay its own tx fees — every one still passes through `__check_auth`: allowlisted token + recipient only, ≤ remaining daily budget, scorer verdict below threshold | move funds outside the policy; widen the policy; pause the wallet or swap the scorer (owner-only); sign anything *for the wallet* — there is no key for it |
+| **agent key** (stolen) | propose payments as the agent and pay its own tx fees — every one still passes through `__check_auth`: allowlisted token + recipient only, ≤ budget left in the window, scorer verdict below threshold | move funds outside the policy; widen the policy; pause the wallet or swap the scorer (owner-only); sign anything *for the wallet* — there is no key for it |
 | **scorer admin key** | pause the scorer → the wallet then refuses **every** payment (fail-closed denial of service); re-weight the signals to be lenient | move funds; approve a payment the wallet's own policy forbids (allowlists, budget, pause all still run); write history outside a payment transaction — refusals roll back |
 | **owner key** | the root of trust: change the policy, swap allowlists, swap the scorer, reassign ownership — then pay inside the new rules | act without the key; change the deployed code — the wasm is immutable, and `node scripts/verify-wasm.mjs` proves exactly which code that is |
 | **the demo server** | it holds **both** the agent and owner seeds (`.env.testnet`, published on purpose), so: full owner powers above, plus it can refuse or reorder API requests | rewrite the contract, or move USDC without a passing on-ledger `__check_auth` — but it *can* first change the rules as owner, which is why the owner key's home matters most |
@@ -216,10 +230,13 @@ finance owner's hands — see [Path to mainnet](#path-to-mainnet).
 
 ## Demo scenarios — all live on testnet
 
-Every refusal below was produced by the **deployed contracts**, with the exact
-reason recovered from the enforce-mode simulation's diagnostic events (the host
-masks `__check_auth` failures as a generic `Error(Auth, InvalidAction)`; the
-server's mapper extracts the wallet's real error code and the scorer's verdict).
+Scenarios 1–5 are what the **Run full demo** button plays (each step checks
+the contract's answer before continuing, then the arc resets itself); 6–8 are
+manual proofs. Every refusal below was produced by the **deployed
+contracts**, with the exact reason recovered from the enforce-mode
+simulation's diagnostic events (the host masks `__check_auth` failures as a
+generic `Error(Auth, InvalidAction)`; the server's mapper extracts the
+wallet's real error code and the scorer's verdict).
 
 | # | scenario | outcome | exact reason / evidence |
 | - | -------- | ------- | ----------------------- |
@@ -232,11 +249,12 @@ server's mapper extracts the wallet's real error code and the scorer's verdict).
 | 7 | malformed `Authorization` | 402 `payment-required` | standard challenge prompt — no credential presented |
 | 8 | **deliberately-failing broadcast tx** (preflight skipped so it has a hash) | tx **FAILED** on-ledger | [`ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5) — committed diagnostics: scorer `score 80 (S2, S3, S4)` → wallet `error {contract: 2}`; only the fee burned |
 
-**Reproduce them** (the live policy is `scripts/policy-demo.json`):
+**Reproduce them** — easiest first: click **Run full demo** (plays 1–5 and
+resets), or step through by hand (the live policy is `scripts/policy-demo.json`):
 
 ```sh
 cd server
-npm run agent                                        # fresh window: click 1-4 PAID, click 5 veto #2 (state note in DEPLOYMENT.md)
+npm run agent                                        # payments settle until the window's budget fills → veto #2
 npm run admin -- set-policy ../scripts/policy-tight.json   # next run: over-budget #7
 npm run admin -- set-policy ../scripts/policy-demo.json    # reset
 stellar contract invoke --id <scorer-C> --network testnet \
@@ -283,7 +301,10 @@ mistakable for "paid".
   on every push
 - the MPP charge rail end-to-end: challenge → credential → enforce simulation →
   broadcast → receipt, with real testnet USDC moving in scenarios 1's txs
-- **56 server tests** (refusal-first: every gate has a test that proves
+- **the full-demo arc**: `POST /api/demo` ran the whole 16-step choreography
+  twice back-to-back on testnet (every payment matched the contract's expected
+  answer, then reset) — see [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md)
+- **72 server tests** (refusal-first: every gate has a test that proves
   *refusal*, not just acceptance) + **30 contract tests** — all green
 - the diagnostics mapper (tests use a real captured veto payload)
 
@@ -303,7 +324,7 @@ mistakable for "paid".
 ## Tests
 
 ```sh
-cd server && npm test && npm run typecheck   # 56/56, tsc clean
+cd server && npm test && npm run typecheck   # 72/72, tsc clean
 cd contracts && cargo test                  # 30/30
 node scripts/verify-wasm.mjs                # deployed wasm == fresh build == repo
 ```

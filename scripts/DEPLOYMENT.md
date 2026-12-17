@@ -69,15 +69,28 @@ the code in this repository.
 | **payment 9 (arc click 4, ALLOW)**            | `8559f51ffbf8d3f274ae091418619d4e478a1a4c6fd610dad42b833164478f2e` |
 | owner `set_policy` tighten (arc step 3)        | `eb912aee795b49016f165eebb20a02c80f192e1cd487eb3c9b60b8b29feff929` |
 | owner `set_policy` final restore (demo policy, window 86400) | `db84a95230fe4e67767f7a3c4aa63d4025080565d64103c94f2aa752f073aa58` |
+| owner `set_policy` demo **window 300** (5-minute demo window, 2026-12-17) | `088ee51097edbb9b7d5309120c97b77880a1ba758e270d3cbc2a28e44f7d8b28` |
+| **payment 10 (full-demo arc run 1, step 2, ALLOW)** | `51d3746a010cd3f21d6764ca74f6de4573569a894b109d77d29a54ce61375e9e` |
+| **payment 11 (arc run 1, step 4, ALLOW)** | `075d9a415e713269d3e20c733bb5a3df13fde2b84388d7e1d2529a67cacfa50b` |
+| **payment 12 (arc run 1, step 5, ALLOW)** | `d36ab5a07d0611d23bcf6bf9009ce6f89496c17883a9129687b02e9e3f0e0721` |
+| **payment 13 (arc run 1, step 6, ALLOW)** | `a24999203d3f5e225175579d48e1bf2ecec181a0370a9880401e349a2d45fca0` |
+| full-demo arc run 1 self-reset (`unpause` + `set_policy`) | `61af17dec758b875619cbebb8378276668f2030bc12263e01f9a1593534bed5c` |
+| **payment 14 (full-demo arc run 2, step 2, ALLOW)** | `1f6aceccec02b721a61ec2959f6297643903ca490a388123bd97cc1bf20f7717` |
+| **payment 15 (arc run 2, step 4, ALLOW)** | `b6f352c6fbaaabd17f67ef18d844ed8a978a175be271248eb474b70779738163` |
+| **payment 16 (arc run 2, step 5, ALLOW)** | `ef2930d370d037ed40ac08f9f5dfff561dc46b6c43199f691214634644328108` |
+| **payment 17 (arc run 2, step 6, ALLOW)** | `c778aadcc417386aba06136e8b62906cd8324cd2b8be3e8acc1adad0ee99fd98` |
+| full-demo arc run 2 self-reset (`unpause` + `set_policy`) | `39366a2a401f993e342a17dd1e1adf8419c42c8f3210a7f11e1b14dfeef1ec37` |
 
 Explorer: `https://stellar.expert/explorer/testnet/tx/<hash>`.
 
 Payments 4 and 5 were produced while engineering the broadcast refusal tx
 (SPEC §4): the wallet's gate approved them under the policy that was live at
 the time (threshold 100, then 30 < 70), so they are ordinary settled payments.
-Counting: **nine payments settled in total** (1–9); payments 6–9 are the
-demo-arc verification run below. Payments 1–5 have since rolled out of the
-24 h window, so `spent_in_window = 400000` = payments 6–9.
+Counting: **seventeen payments settled in total** — 1–9 from the original
+scenario runs and the clicked arc, 10–17 from the two full-demo arc runs of
+2026-12-17 (four each). Under the current 5-minute window only the most
+recent four (14–17) count: `spent_in_window = 400000`, aging to 0 within
+5 minutes of the last settlement.
 
 ## Demo scenarios (run 2026-12-15, all on testnet)
 
@@ -85,7 +98,9 @@ Every refusal below was produced by the deployed contracts, not by client-side
 checks: the reason string is recovered from the enforce-mode simulation's
 diagnostic events (the host masks `__check_auth` failures as
 `Error(Auth, InvalidAction)`; `mapSimulationFailure` extracts the wallet's real
-contract error and the scorer's verdict from the events).
+contract error and the scorer's verdict from the events). Scenarios 1–5 are
+what the **Run full demo** button plays automatically (see the arc section
+below); 6–8 are manual proofs.
 
 | # | scenario | outcome | exact reason shown |
 |---| ---------- | ------- | ------------------ |
@@ -109,39 +124,52 @@ to budget 600000 first so the scorer returned 80 ≥ 70), `__check_auth`
 returned `Error(Contract, #2)`, and the tx failed with the diagnostics above
 visible on the explorer. No funds moved — only the transaction fee.
 
-## Demo arc (what a judge sees, in order)
+## Full-demo arc (what a judge sees, one click)
+
+The **Run full demo** button on the one page calls `POST /api/demo`, which
+streams one NDJSON line per step. The whole 16-step choreography runs on-chain
+and **resets itself** — verified twice back-to-back on testnet 2026-12-17,
+both runs **16/16 steps matching the contract's expected answer** (run 1:
+payments `51d3746a…`, `075d9a41…`, `d36ab5a0…`, `a2499920…`; run 2:
+`1f6acecc…`, `b6f352c6…`, `ef2930d3…`, `c778aadc…`).
 
 The live policy is `scripts/policy-demo.json` (budget 500 000 = five 0.01
-payments, threshold 70, 24 h rolling window). Payments roll out of the window
-after 24 h, so a fresh window plays out exactly as **verified 2026-12-15**:
-a 30-minute window was applied, the whole arc was clicked through on the live
-deployment, then the demo policy was restored:
+payments, threshold 70, **300-second rolling window**), so a judge can run it
+as often as they like:
 
-1. clicks 1–4 → **PAID** (scores 0, 0, 30, 30 — S1 never fires for the
-   already-seen merchant, S3 starts at the 3rd payment): `2551d1ba…`,
-   `3def05ca…`, `bbab4628…`, `8559f51f…`
-2. click 5 → **REFUSED** — remaining budget is now 1× the price (under 2×),
-   so S2+S4 fire: `risk veto … (contract error #2) — scorer returned 80/100
-   (S2, S3, S4)`. Further clicks keep vetoing: the scorer refuses while the
-   budget still has room (400 000 + 100 000 ≤ 500 000), so #7 is reached the
-   honest way — step 3.
-3. `npm run admin -- set-policy scripts/policy-tight.json` → next click →
-   `daily budget exceeded (contract error #7)` — the budget gate runs before
-   the scorer, so it reports #7 even though the scorer would also have vetoed
-4. `stellar contract invoke --id <risk-C> … -- pause` → next click →
-   `risk scorer unavailable (contract error #1)` → `unpause`
-5. `npm run admin -- pause` → next click → `wallet paused (contract error #10)`
-   → `unpause`
+1. **fresh window** — a 1-second policy is installed for payment 1 only, so
+   the wallet's spend record prunes on the next write (`set_policy` alone
+   does not clear it), then the demo policy comes back. Two owner txs per run.
+2. payments 1–4 → **PAID** (scores 0, 0, 30, 30 — S1 never fires for the
+   already-seen merchant, S3 starts at the 3rd payment)
+3. payment 5 → **REFUSED** — budget left is 1× the price (under 2×), so
+   S2+S3+S4 fire: `risk veto … (contract error #2) — scorer returned 80/100
+   (S2, S3, S4)`
+4. tight policy (`policy-tight.json`, budget below what is already spent) →
+   next payment → `daily budget exceeded (contract error #7)` — the budget
+   gate runs before the scorer, so it reports #7 even though the scorer would
+   also have vetoed
+5. scorer paused by owner (direct owner-signed tx on the scorer) → next
+   payment → `risk scorer unavailable (contract error #1)`, no verdict shown
+   (fail-closed)
+6. wallet paused by owner → next payment → `wallet paused (contract error #10)`
+7. **reset**: wallet unpaused, scorer unpaused, demo policy restored — the
+   next judge starts clean. The reset runs on success, on a failed step, and
+   even if the browser disconnects mid-run (generator `finally`).
 
-Reset: `npm run admin -- set-policy scripts/policy-demo.json`.
+Every payment's outcome is checked against the contract's *expected* answer
+(`matchesExpectation`): a refusal for any other reason stops the arc with the
+truth on screen instead of carrying on with wrong assumptions.
+
+State note after a run: `spent_in_window` = 400 000 (the run's four
+settlements) and the plain button vetoes (#2) until they age out — at most
+5 minutes. The arc itself is unaffected: its 1-second-window first payment
+prunes them regardless, which is why the two runs above succeeded
+back-to-back inside the same window.
+
 For video capture a clean PAID can be forced immediately with
 `npm run admin -- set-policy scripts/policy-wide.json` (budget 10 M units —
 S2/S4 cannot fire) — always restore the demo policy afterwards.
-
-State note: the arc-verification payments (6–9) sit inside the current 24 h
-window, so `spent_in_window` = 400 000 right now and the next click vetoes
-(#2) instead of settling. Once they roll out (24 h), the arc restarts from
-click 1 — no on-chain reset needed, the window does it.
 
 ## Funding the wallet (demo setup)
 
@@ -166,14 +194,15 @@ stellar contract invoke --id <usdc-C> --network testnet --source-account merchan
 - `daily_budget`: deployed at **300 000** base units (0.03 USDC = three 0.01
   payments). The over-budget demo was run by tightening to 150 000
   (`scripts/policy-tight.json`, tx `37ae282b…`) and restoring (tx `691b121c…`).
-  **Currently live: `scripts/policy-demo.json` — budget 500 000, threshold 70**
-  (applied tx `67696560…`, final restore tx `db84a952…`), sized so a fresh
-  window plays the demo arc in exactly five clicks (4 × PAID, then the scorer
-  veto — verified end-to-end, see Demo arc). Nine payments have settled in
-  total; payments 6–9 are inside the current window
-  (`spent_in_window` 400 000 as of 2026-12-15 — they roll out after 24 h and
-  the arc restarts)
-- `window_secs`: **86 400** (rolling 24 h)
+  **Currently live: `scripts/policy-demo.json` — budget 500 000, threshold 70,
+  window 300 s** (applied tx `67696560…`, window-300 tx `088ee510…`, last
+  restore tx `39366a2a…` from arc run 2), sized so a fresh window plays the
+  demo arc in exactly five payments (4 × PAID, then the scorer veto) —
+  verified twice back-to-back via the full-demo button, see above. Seventeen
+  payments have settled in total; under the 5-minute window only the latest
+  four count (`spent_in_window` 400 000, aging out within 5 minutes)
+- `window_secs`: **300** (rolling 5 minutes — the demo choice, so judges can
+  re-run instantly; production would use 86 400 with no other change)
 - `risk_threshold`: **70** (verdict ≥ 70 vetoes)
 - `token_allowlist`: testnet USDC only
 - `recipient_allowlist`: merchant only

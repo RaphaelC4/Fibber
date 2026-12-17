@@ -33,7 +33,7 @@ veto power over every payment.
 **Agents shouldn't hold keys. They should hold permissions.**
 
 Fibber is a risk-gated agent wallet on Stellar (Soroban). A human sets a
-spending policy **once, on-chain**: daily budget in a rolling window, token
+spending policy **once, on-chain**: budget per rolling window, token
 allowlist, recipient allowlist, and a risk threshold. An agent then executes
 payments over a single rail — the MPP charge flow — but the agent **never
 holds the wallet's key, because the wallet has no key**: it is a contract, and
@@ -47,7 +47,7 @@ Inside `__check_auth`, in a fixed order with stable error codes:
 3. the payment must be well-formed and in scope: contract payment calls
    only, plain `transfer` only for the agent, a non-negative amount, and an
    allowlisted token + recipient (agent);
-4. the agent's spend must fit the daily budget for this rolling window;
+4. the agent's spend must fit the budget for this rolling window;
 5. **last**, a separate risk-scoring contract must be reachable and not
    paused (fail-closed — no scorer, no payments) and its verdict must be
    **below the policy's threshold** (at or above → veto). Local checks
@@ -86,7 +86,7 @@ sign for it).
 
 ## Key features
 
-- **Policy as code**: owner-set daily budget (rolling window), token +
+- **Policy as code**: owner-set budget per rolling window, token +
   recipient allowlists, risk threshold — enforced on-chain in `__check_auth`
 - **Fail-closed risk gate**: separate scorer contract, veto-only, pauses and
   errors refuse payments; rule-based signals S1–S4 with visible weights
@@ -99,14 +99,18 @@ sign for it).
 - **One-page demo UI** (system fonts, zero CDN): identity strip, policy
   meter, verdict instrument with threshold gauge, run-payment button, PAID /
   REFUSED result cards with explorer links
+- **Self-resetting full-demo arc** (one click): fresh window → 4 payments
+  settle → risk veto → over budget → scorer paused → wallet paused → reset,
+  streaming each step with its tx link — every step checked against the
+  contract's expected answer, run back-to-back twice on testnet
 - **One-command demo** from a fresh clone
 
 ## Who it's for
 
 A team whose **agents pay for APIs** — a CI bot buying compute, an ops agent
 renewing domains, a research agent buying data. One finance owner sets the
-policy **once** (daily budget, token + recipient allowlists, risk threshold);
-agents propose payments all day without ever holding a key that can exceed
+policy **once** (budget per window, token + recipient allowlists, risk
+threshold); agents propose payments all day without ever holding a key that can exceed
 it. Anything unusual is vetoed on-chain and comes back as a refusal *with a
 reason*, not a surprise on the company card.
 
@@ -144,7 +148,7 @@ live coordinates; add RPC failover and refusal-code alerting.
 
 | # | scenario | outcome |
 | - | -------- | ------- |
-| 1 | allowed payment | **PAID** + receipt, balances verified on-chain ([`374232c1…`](https://stellar.expert/explorer/testnet/tx/374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc), [`44af50ea…`](https://stellar.expert/explorer/testnet/tx/44af50eac71d2557c1e055b17456aa583d39416400f4bd7e5a2a74463a7de702) from the UI), plus four verified demo-arc settlements (payments 6–9) |
+| 1 | allowed payment | **PAID** + receipt, balances verified on-chain ([`374232c1…`](https://stellar.expert/explorer/testnet/tx/374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc), [`44af50ea…`](https://stellar.expert/explorer/testnet/tx/44af50eac71d2557c1e055b17456aa583d39416400f4bd7e5a2a74463a7de702) from the UI), plus the full-demo arc's settlements (4 per run, hashes in `scripts/DEPLOYMENT.md`) |
 | 2 | scorer veto (80 ≥ 70) | REFUSED, no funds moved — `risk veto … (contract error #2) — scorer returned 80/100 (S2, S3, S4)` |
 | 3 | over daily budget | REFUSED — `daily budget exceeded … (contract error #7)` |
 | 4 | scorer paused | REFUSED — `risk scorer unavailable … (contract error #1)` (fail-closed) |
@@ -153,20 +157,24 @@ live coordinates; add RPC failover and refusal-code alerting.
 | 7 | malformed Authorization | 402 `payment-required` challenge |
 | 8 | deliberately-failing broadcast tx | tx **FAILED** on-ledger [`ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5) with committed gate diagnostics |
 
-**Tests**: 56 server tests + 30 contract tests, all green, `tsc` clean,
+**Tests**: 72 server tests + 30 contract tests, all green, `tsc` clean,
 `cargo test` with **0 warnings**. Refusal-first discipline: every gate has a
 test that asserts the *refusal* — with the exact error code in the
 diagnostics for every contract code (the one exception, `InvalidPolicy` #11,
 fires at configuration time via a trap, so its test pins the refusal and the
 unchanged stored policy instead). Acceptance alone proves nothing.
 
-**Demo arc for judges** (one page; verified end-to-end on testnet 2026-12-15):
-from a fresh 24 h budget window, clicks 1–4 settle (scores 0–30, always below
-70), click 5 hits the scorer veto (remaining budget drops to 1× the price →
-S2+S4 fire → 80 ≥ 70), and the documented `set-policy` / `pause` flips reach
-the over-budget (#7), scorer-paused (#1) and wallet-paused (#10) refusals.
-Reset: `npm run admin -- set-policy scripts/policy-demo.json` — or wait:
-payments roll out of the window after 24 h.
+**Full-demo arc for judges** (one click on the one page; the whole 16-step
+choreography ran twice back-to-back on testnet): a fresh window is installed,
+payments 1–4 settle (scores 0–30, always below 70), payment 5 hits the
+scorer veto (budget left drops to 1× the price → S2+S3+S4 → 80 ≥ 70), the
+tight policy reaches over-budget (#7), pausing the scorer reaches fail-closed
+(#1), pausing the wallet reaches #10 — and the arc **resets itself**
+(unpauses, restores the demo policy) so the next judge starts clean. Every
+step's outcome is checked against the contract's expected answer; a mismatch
+stops the arc and shows the truth. The demo policy uses a **5-minute rolling
+window** so spend ages out within minutes; mainnet would set `window_secs`
+to 86 400 with no other change.
 
 ## What's real, what's not (honest status)
 
@@ -189,9 +197,10 @@ cp .env.testnet .env    # published TESTNET credentials, on purpose
 npm install && npm start # http://localhost:8787
 ```
 
-Open http://localhost:8787, click **Run agent payment**, get either a
-receipt with a tx link or the exact contract refusal. Terminal loop:
-`npm run agent`. Tests: `npm test` (56) and `cd contracts && cargo test` (30).
+Open http://localhost:8787, click **Run full demo** and watch the whole arc
+play on-chain and reset — or **Run agent payment** for a single loop, getting
+either a receipt with a tx link or the exact contract refusal. Terminal loop:
+`npm run agent`. Tests: `npm test` (72) and `cd contracts && cargo test` (30).
 
 ## Team
 

@@ -27,8 +27,9 @@ agent registries are explicitly listed as oversaturated, so neither is the produ
 ## 3. Judging map (Working 30 / Innovation 25 / Market 25 / Quality 20)
 
 - **Working 30** — `cargo test` green; the one-command demo (`cp .env.testnet
-  .env && npm install && npm start`) runs the demo arc on testnet; contract
-  IDs + tx hashes in `scripts/DEPLOYMENT.md`.
+  .env && npm install && npm start`) runs the demo on testnet — one payment
+  or the full self-resetting arc (button `Run full demo` → `POST /api/demo`);
+  contract IDs + tx hashes in `scripts/DEPLOYMENT.md`.
 - **Innovation 25** — risk-verdict veto in the auth path (nobody else's prompt has it);
   CAP-71 delegation; scorer as swappable contract. NOT claimed: ML, x402, registries.
 - **Market 25** — "agents that can spend, but only within limits you set" = the
@@ -260,8 +261,9 @@ fibber/
 
 Judge path: `git clone` → `cd fibber/server` → `cp .env.testnet .env`
 (published testnet creds, on purpose) → `npm install` → `npm start` → open
-`http://localhost:8787` and click **Run agent payment** (terminal loop:
-`npm run agent`; admin: `npm run admin`). Tests: `npm test` (56) and
+`http://localhost:8787` and click **Run full demo** (whole arc + self-reset;
+single loop: **Run agent payment**; terminal loop: `npm run agent`; admin:
+`npm run admin`). Tests: `npm test` (72) and
 `cd contracts && cargo test` (30). Two dependencies: Rust toolchain + Node ≥22.23.
 
 *Original Dec-14 plan said `npm run setup` / `npm run demo` / port 3001 /
