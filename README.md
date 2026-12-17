@@ -1,5 +1,7 @@
 # Fibber
 
+[![CI](https://github.com/RaphaelC4/Fibber/actions/workflows/ci.yml/badge.svg)](https://github.com/RaphaelC4/Fibber/actions/workflows/ci.yml)
+
 **The agent wallet that says no.**
 
 A Stellar smart account (Soroban contract) where a **human sets a spending
@@ -201,9 +203,11 @@ mistakable for "paid".
 
 - both contracts deployed and called live (`CAI43…`, `CAQDU6…`) — gate,
   budget window, allowlists, pause, scorer verdicts all execute on-chain
-- **deployed == repo**: `stellar contract build` from this source reproduces
-  both wasm files byte-for-byte (SHA-256 matches the uploaded hashes,
-  recorded in [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md))
+- **deployed == repo**, one command: `node scripts/verify-wasm.mjs` rebuilds
+  both contracts, SHA-256s them, and compares local build → record → on-chain
+  wasm hash. Exits 0 only when all three agree (recorded in
+  [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md)); CI runs the same script
+  on every push
 - the MPP charge rail end-to-end: challenge → credential → enforce simulation →
   broadcast → receipt, with real testnet USDC moving in scenarios 1's txs
 - **56 server tests** (refusal-first: every gate has a test that proves
@@ -228,7 +232,13 @@ mistakable for "paid".
 ```sh
 cd server && npm test && npm run typecheck   # 56/56, tsc clean
 cd contracts && cargo test                  # 30/30
+node scripts/verify-wasm.mjs                # deployed wasm == fresh build == repo
 ```
+
+The third command needs the [Stellar CLI](https://developers.stellar.org/docs/tools/stellar-cli/install-cli)
+(`cargo` builds the contracts, then the script compares the local SHA-256
+against `scripts/DEPLOYMENT.md` and against the wasm hash the testnet RPC
+reports for the deployed contracts). `--offline` skips the RPC check.
 
 Every gate in the table above has a test that asserts the **refusal** — and
 for every contract error code, with that exact code in the diagnostics. The
