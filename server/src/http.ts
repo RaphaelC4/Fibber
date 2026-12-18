@@ -83,6 +83,9 @@ export function createApp(config?: Config): App {
       }
 
       if (req.method === 'GET' && path === '/api/health') {
+        // Reports only *whether* a live-model key is present — never the key,
+        // never the base URL. A judge can confirm the label they'll see.
+        const key = process.env.LLM_API_KEY?.trim()
         return json(res, 200, {
           ok: true,
           network: 'testnet',
@@ -93,6 +96,7 @@ export function createApp(config?: Config): App {
           token: cfg.usdc,
           price: cfg.price,
           agentMax: cfg.agentMax,
+          liveModel: key ? (process.env.LLM_MODEL?.trim() || 'configured') : null,
         })
       }
 
