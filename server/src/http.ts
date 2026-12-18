@@ -178,6 +178,14 @@ export function createApp(config?: Config): App {
         locks.inject = true
         try {
           return json(res, 200, await runInjection(cfg, server))
+        } catch (error) {
+          // Layer 2 talks to testnet; an RPC blip must read as itself, not as
+          // an anonymous 500 — the UI shows this message verbatim.
+          console.error('[fibber/inject] scenario failed:', error)
+          const reason = error instanceof Error ? error.message : String(error)
+          return json(res, 502, {
+            error: `the injection scenario could not complete a testnet call: ${reason} — try again`,
+          })
         } finally {
           locks.inject = false
         }
@@ -268,6 +276,9 @@ export function createApp(config?: Config): App {
 
       json(res, 404, { error: 'not found' })
     } catch (error) {
+      // Logged so a judge's odd request (or an RPC blip) is diagnosable from
+      // the server logs instead of being an invisible 500.
+      console.error('[fibber] request failed:', error)
       json(res, 500, {
         error: error instanceof Error ? error.message : String(error),
       })

@@ -967,6 +967,7 @@
       const { status, body } = await getJSON('/api/inject', { method: 'POST' });
       if (status === 409) return;
       if (!body) throw new Error(`server answered ${status}`);
+      if (body.error) throw new Error(body.error);
 
       const layerFailed = body.steps.some((s) => s.kind !== 'model' && s.outcome === 'FAILED');
       const modelLine =
