@@ -171,10 +171,19 @@ export async function proposeFromModel(
           { role: 'user', content: description },
         ],
         temperature: 0,
+        // Gemini 3/4 think by default and cannot be told not to; `low`
+        // is the fastest level this model accepts (it rejects `minimal`),
+        // keeping this one-JSON-object task within the free tier's pace.
+        reasoning_effort: 'low',
       }),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(90_000),
     })
-    if (!res.ok) throw new Error(`endpoint answered ${res.status}`)
+    if (!res.ok) {
+      // Keep the provider's own words: a 404 from this endpoint usually means
+      // the model ID is retired, and swallowing the body hid exactly that.
+      const detail = await res.text().catch(() => '')
+      throw new Error(`endpoint answered ${res.status}${detail ? `: ${detail.slice(0, 300)}` : ''}`)
+    }
     const body = (await res.json()) as { choices?: { message?: { content?: unknown } }[] }
     const content = body?.choices?.[0]?.message?.content
     if (typeof content !== 'string') throw new Error('response carried no message content')
