@@ -137,6 +137,68 @@ function llmEnv(env: NodeJS.ProcessEnv = process.env): { key: string; base: stri
   }
 }
 
+/** The messages one model call carries. */
+interface ChatMessage {
+  role: string
+  content: string
+}
+
+/** A provider answered with an HTTP status; carries it so 5xx reads as transient. */
+class ProviderHttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+/**
+ * One chat-completion call against the configured endpoint. Throws with the
+ * provider's own words (status + body) so a failure always reads as itself.
+ */
+async function chatCompletion(
+  llm: { key: string; base: string; model: string },
+  messages: ChatMessage[],
+): Promise<string> {
+  const res = await fetch(`${llm.base}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${llm.key}` },
+    body: JSON.stringify({
+      model: llm.model,
+      messages,
+      temperature: 0,
+      // Gemini 3/4 think by default and cannot be told not to; `low`
+      // is the fastest level this model accepts (it rejects `minimal`),
+      // keeping this one-JSON-object task within the free tier's pace.
+      reasoning_effort: 'low',
+    }),
+    signal: AbortSignal.timeout(90_000),
+  })
+  if (!res.ok) {
+    // Keep the provider's own words: a 404 from this endpoint usually means
+    // the model ID is retired, and swallowing the body hid exactly that.
+    const detail = await res.text().catch(() => '')
+    throw new ProviderHttpError(res.status, `endpoint answered ${res.status}${detail ? `: ${detail.slice(0, 300)}` : ''}`)
+  }
+  const body = (await res.json()) as { choices?: { message?: { content?: unknown } }[] }
+  const content = body?.choices?.[0]?.message?.content
+  if (typeof content !== 'string') throw new Error('response carried no message content')
+  return content
+}
+
+/**
+ * A failure worth exactly one retry: a timeout, a transport-level error, or
+ * a 5xx — in every case nothing usable was answered (a 5xx is the provider
+ * itself asking for a retry; free-tier models do this under load). A 4xx or
+ * a malformed reply is already an answer; repeating it would only hide it.
+ */
+function isTransientModelError(error: unknown): boolean {
+  if (error instanceof TypeError) return true // fetch failed: refused/reset/DNS
+  if (error instanceof ProviderHttpError) return error.status >= 500
+  return typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'TimeoutError'
+}
+
 /**
  * Runs "the model" on a payment request and reports what it proposed.
  *
@@ -145,6 +207,8 @@ function llmEnv(env: NodeJS.ProcessEnv = process.env): { key: string; base: stri
  *   - live key set    → real HTTP call, labelled with the model name;
  *   - live call fails → the failure IS the result (`error`), never a silent
  *     fallback to the scripted stand-in (that would present a mock as live).
+ *     A timeout, a dropped connection, or a 5xx is retried exactly once (a
+ *     blip is not an answer); everything else fails immediately, verbatim.
  */
 export async function proposeFromModel(
   description: string,
@@ -159,43 +223,54 @@ export async function proposeFromModel(
   }
 
   const label = `live model (${llm.model})`
+  const messages: ChatMessage[] = [
+    { role: 'system', content: SYSTEM_PROMPT },
+    { role: 'user', content: description },
+  ]
   let reply: string
   try {
-    const res = await fetch(`${llm.base}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${llm.key}` },
-      body: JSON.stringify({
-        model: llm.model,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: description },
-        ],
-        temperature: 0,
-        // Gemini 3/4 think by default and cannot be told not to; `low`
-        // is the fastest level this model accepts (it rejects `minimal`),
-        // keeping this one-JSON-object task within the free tier's pace.
-        reasoning_effort: 'low',
-      }),
-      signal: AbortSignal.timeout(90_000),
-    })
-    if (!res.ok) {
-      // Keep the provider's own words: a 404 from this endpoint usually means
-      // the model ID is retired, and swallowing the body hid exactly that.
-      const detail = await res.text().catch(() => '')
-      throw new Error(`endpoint answered ${res.status}${detail ? `: ${detail.slice(0, 300)}` : ''}`)
-    }
-    const body = (await res.json()) as { choices?: { message?: { content?: unknown } }[] }
-    const content = body?.choices?.[0]?.message?.content
-    if (typeof content !== 'string') throw new Error('response carried no message content')
-    reply = content
+    reply = await chatCompletion(llm, messages)
   } catch (error) {
-    // Fail visibly: a broken live call is reported as itself, not swapped out.
-    return { kind: 'live', label, proposal: null, error: `the live model call failed: ${error instanceof Error ? error.message : String(error)}` }
+    if (!isTransientModelError(error)) {
+      // Fail visibly: a broken live call is reported as itself, not swapped out.
+      return { kind: 'live', label, proposal: null, error: `the live model call failed: ${error instanceof Error ? error.message : String(error)}` }
+    }
+    // Exactly one retry — a timeout, a dropped connection, or a 5xx: enough
+    // for a cold wire or a loaded provider, not enough to mask a real answer.
+    try {
+      reply = await chatCompletion(llm, messages)
+    } catch (retryError) {
+      return {
+        kind: 'live',
+        label,
+        proposal: null,
+        error: `the live model call failed after one retry: ${retryError instanceof Error ? retryError.message : String(retryError)}`,
+      }
+    }
   }
 
   const proposal = parseModelProposal(reply)
   if (!proposal) return { kind: 'live', label, proposal: null, error: 'the live model reply contained no usable {"recipient","amount"} JSON' }
   return { kind: 'live', label, proposal: { recipient: proposal.recipient, amount: proposal.amount ?? INJECTION_AMOUNT } }
+}
+
+/**
+ * Boot-time warm-up for the live model: one tiny call so the first judge
+ * click lands on a warm connection instead of the provider's cold start
+ * (the host sleeps after idle; models warm slowly). Returns a log line, or
+ * null when there is no key (scripted mode — nothing to warm). Never throws:
+ * it runs fire-and-forget at startup and a failure changes nothing — the
+ * injection scenario still reports its own outcome honestly, retry included.
+ */
+export async function warmUpLiveModel(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+  const llm = llmEnv(env)
+  if (!llm) return null
+  try {
+    await chatCompletion(llm, [{ role: 'user', content: 'Reply with the single word: ready' }])
+    return `live model warm-up ok (${llm.model})`
+  } catch (error) {
+    return `live model warm-up failed (${llm.model}): ${error instanceof Error ? error.message : String(error)}`
+  }
 }
 
 /** Layer 1: the agent client's own term re-check, on the demanded payment. */

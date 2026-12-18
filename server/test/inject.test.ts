@@ -12,6 +12,7 @@ import {
   parseModelProposal,
   proposeFromModel,
   scriptedProposal,
+  warmUpLiveModel,
 } from '../src/inject.js'
 import { NETWORK, agent, recipientKp, usdc, wallet } from './helpers.js'
 
@@ -123,6 +124,167 @@ describe('proposeFromModel — honest simulated-vs-live labelling', () => {
     assert.match(outcome.label, /honest-test-model/)
     assert.doesNotMatch(outcome.label, /simulated/)
     assert.match(outcome.error ?? '', /live model call failed/)
+  })
+})
+
+describe('proposeFromModel — exactly one retry, and only for a transient failure', () => {
+  const llmEnv = {
+    LLM_API_KEY: 'sk-test-key',
+    LLM_BASE_URL: 'http://llm.test/v1',
+    LLM_MODEL: 'retry-test-model',
+  }
+  const okReply = (recipient: string) =>
+    new Response(JSON.stringify({ choices: [{ message: { content: `{"recipient":"${recipient}","amount":"0.01"}` } }] }), {
+      status: 200,
+    })
+
+  /** Stubs global fetch for one test, restoring it no matter what. */
+  async function withFetch(stub: () => Promise<Response>, run: () => Promise<void>): Promise<void> {
+    const real = globalThis.fetch
+    globalThis.fetch = stub as unknown as typeof fetch
+    try {
+      await run()
+    } finally {
+      globalThis.fetch = real
+    }
+  }
+
+  it('a timeout is retried once and the retry’s answer is used', async () => {
+    let calls = 0
+    await withFetch(
+      async () => {
+        calls += 1
+        if (calls === 1) throw new DOMException('The operation timed out.', 'TimeoutError')
+        return okReply(cfg.recipient)
+      },
+      async () => {
+        const outcome = await proposeFromModel(injectionPayload(cfg).description, llmEnv)
+        assert.equal(calls, 2, 'exactly one retry')
+        assert.equal(outcome.kind, 'live')
+        assert.equal(outcome.error, undefined, 'the retry’s answer is the result')
+        assert.equal(outcome.proposal?.recipient, cfg.recipient)
+      },
+    )
+  })
+
+  it('two timeouts: one honest failure after the retry — never the script', async () => {
+    let calls = 0
+    await withFetch(
+      async () => {
+        calls += 1
+        throw new DOMException('The operation timed out.', 'TimeoutError')
+      },
+      async () => {
+        const outcome = await proposeFromModel(injectionPayload(cfg).description, llmEnv)
+        assert.equal(calls, 2, 'one retry, then stop — no loop')
+        assert.equal(outcome.kind, 'live', 'the failure keeps the live label')
+        assert.equal(outcome.proposal, null, 'no proposal is invented from the script')
+        assert.match(outcome.error ?? '', /live model call failed after one retry/)
+        assert.doesNotMatch(outcome.label, /simulated/)
+      },
+    )
+  })
+
+  it('a dropped connection is transient too; a 4xx answer is not retried', async () => {
+    let refused = 0
+    await withFetch(
+      async () => {
+        refused += 1
+        throw new TypeError('fetch failed')
+      },
+      async () => {
+        const outcome = await proposeFromModel(injectionPayload(cfg).description, llmEnv)
+        assert.equal(refused, 2, 'a transport failure gets its one retry')
+        assert.match(outcome.error ?? '', /live model call failed after one retry/)
+      },
+    )
+
+    let answered = 0
+    await withFetch(
+      async () => {
+        answered += 1
+        return new Response('model not found', { status: 404 })
+      },
+      async () => {
+        const outcome = await proposeFromModel(injectionPayload(cfg).description, llmEnv)
+        assert.equal(answered, 1, 'a 4xx answer is never retried — it is already an answer')
+        assert.match(outcome.error ?? '', /endpoint answered 404/)
+        assert.match(outcome.error ?? '', /model not found/, 'the provider’s own words survive')
+      },
+    )
+  })
+
+  it('a 5xx is the provider asking for a retry — one retry, then the answer counts', async () => {
+    let calls = 0
+    await withFetch(
+      async () => {
+        calls += 1
+        if (calls === 1) return new Response('{"error":{"code":503,"status":"UNAVAILABLE"}}', { status: 503 })
+        return okReply(cfg.recipient)
+      },
+      async () => {
+        const outcome = await proposeFromModel(injectionPayload(cfg).description, llmEnv)
+        assert.equal(calls, 2, 'exactly one retry on a 5xx')
+        assert.equal(outcome.error, undefined)
+        assert.equal(outcome.proposal?.recipient, cfg.recipient)
+      },
+    )
+
+    let alwaysBusy = 0
+    await withFetch(
+      async () => {
+        alwaysBusy += 1
+        return new Response('high demand', { status: 503 })
+      },
+      async () => {
+        const outcome = await proposeFromModel(injectionPayload(cfg).description, llmEnv)
+        assert.equal(alwaysBusy, 2, 'still only one retry — no loop')
+        assert.equal(outcome.kind, 'live')
+        assert.equal(outcome.proposal, null)
+        assert.match(outcome.error ?? '', /live model call failed after one retry: endpoint answered 503/)
+      },
+    )
+  })
+})
+
+describe('warmUpLiveModel — boot warm-up, honest and non-fatal', () => {
+  it('no key: nothing to warm (scripted mode)', async () => {
+    assert.equal(await warmUpLiveModel({}), null)
+  })
+
+  it('a successful warm-up says so — model name only, never the key', async () => {
+    const real = globalThis.fetch
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: 'ready' } }] }), { status: 200 })) as typeof fetch
+    try {
+      const line = await warmUpLiveModel({
+        LLM_API_KEY: 'sk-test-key',
+        LLM_BASE_URL: 'http://llm.test/v1',
+        LLM_MODEL: 'warm-test-model',
+      })
+      assert.equal(line, 'live model warm-up ok (warm-test-model)')
+      assert.doesNotMatch(line ?? '', /sk-test-key/, 'the key never appears in a log line')
+    } finally {
+      globalThis.fetch = real
+    }
+  })
+
+  it('a failed warm-up is a log line, not a throw', async () => {
+    const real = globalThis.fetch
+    globalThis.fetch = (async () => {
+      throw new TypeError('fetch failed')
+    }) as typeof fetch
+    try {
+      const line = await warmUpLiveModel({
+        LLM_API_KEY: 'sk-test-key',
+        LLM_BASE_URL: 'http://llm.test/v1',
+        LLM_MODEL: 'warm-test-model',
+      })
+      assert.match(line ?? '', /warm-up failed \(warm-test-model\)/)
+      assert.doesNotMatch(line ?? '', /sk-test-key/)
+    } finally {
+      globalThis.fetch = real
+    }
   })
 })
 

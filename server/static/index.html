@@ -441,6 +441,8 @@
   .result.paid { border-left-color: var(--allow); }
   .result.refused { border-left-color: var(--veto); }
   .result.error { border-left-color: var(--warn); }
+  .result.waiting { border-left-color: var(--steel); }
+  .result.waiting .head { color: var(--mist); }
   .result.show { animation: rise .45s var(--ease) both; }
   .result .head {
     display: flex; align-items: center; gap: 11px;
@@ -692,6 +694,18 @@
     return { status: res.status, body };
   }
 
+  /* ---------- one run at a time: wait for the lock, never fail on it ----------
+   * The server answers 409 while another run holds the demo wallet. Instead of
+   * showing a judge an error card, wait and retry: the other run finishes (the
+   * arc always resets itself) and this one goes straight through. */
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const WAIT_POLL_MS = 3000;
+  const WAIT_LIMIT_MS = 180000; // one full arc is ~2 min — wait through it
+  const waitNote = (waited) => `another demo run is in progress — waiting… (${Math.round(waited / 1000)}s)`;
+  const WAIT_WHY = 'The demo runs one payment at a time so concurrent judges never collide on-chain. This page retries by itself — nothing for you to do.';
+  const WAIT_GIVEUP = 'Another run has been holding the demo for 3 minutes, so this one stopped waiting. Nothing ran and nothing was sent — refresh and click again once the other run finishes (it always resets itself).';
+  const WAIT_GIVEUP_ARC = 'still busy after 3 minutes — the other run is still going. Nothing ran here; try again shortly (the arc always resets itself)';
+
   /* ---------- motion ---------- */
   function countUp(el, to, dur, fmt) {
     if (reduced) { el.textContent = fmt(to); return; }
@@ -840,7 +854,7 @@
     const el = $('result');
     el.hidden = false;
     el.className = 'result ' + kind;
-    const dot = kind === 'paid' ? '#34d399' : kind === 'refused' ? '#fb7185' : '#fbbf24';
+    const dot = kind === 'paid' ? '#34d399' : kind === 'refused' ? '#fb7185' : kind === 'waiting' ? '#8b8d98' : '#fbbf24';
     $('result-head').innerHTML = `<span class="led pulse" style="color:${dot}"></span>${head}`;
     $('result-body').innerHTML = inner;
     void el.offsetWidth;
@@ -854,8 +868,27 @@
     btn.firstChild.nodeValue = 'Gate running…';
     $('result').hidden = true;
     try {
-      const { status, body } = await getJSON('/api/charge', { method: 'POST' });
-      if (status === 409) return;
+      let waited = 0;
+      let status, body;
+      for (;;) {
+        ({ status, body } = await getJSON('/api/charge', { method: 'POST' }));
+        if (status !== 409) break;
+        if (waited >= WAIT_LIMIT_MS) break;
+        if (waited === 0) {
+          showResult('waiting', 'WAITING · ANOTHER RUN IS IN PROGRESS',
+            `<div class="reason" id="wait-note">${waitNote(0)}</div><div class="takeaway">${WAIT_WHY}</div>`);
+          btn.firstChild.nodeValue = 'Waiting for the other run…';
+        } else {
+          const note = $('wait-note');
+          if (note) note.textContent = waitNote(waited);
+        }
+        await sleep(WAIT_POLL_MS);
+        waited += WAIT_POLL_MS;
+      }
+      if (status === 409) {
+        showResult('error', 'STILL BUSY · TRY AGAIN IN A MOMENT', `<div class="reason">${WAIT_GIVEUP}</div>`);
+        return;
+      }
       if (!body) throw new Error(`server answered ${status}`);
 
       if (body.paid) {
@@ -922,7 +955,23 @@
     let steps = 0;
     let failed = false;
     try {
-      const res = await fetch('/api/demo', { method: 'POST' });
+      let waited = 0;
+      let res;
+      for (;;) {
+        res = await fetch('/api/demo', { method: 'POST' });
+        if (res.status !== 409) break;
+        if (waited >= WAIT_LIMIT_MS) break;
+        $('arc-status').textContent = waitNote(waited);
+        btn.firstChild.nodeValue = 'Waiting for the other run…';
+        await sleep(WAIT_POLL_MS);
+        waited += WAIT_POLL_MS;
+      }
+      if (res.status === 409) {
+        $('arc-status').textContent = WAIT_GIVEUP_ARC;
+        return;
+      }
+      $('arc-status').textContent = 'starting…';
+      btn.firstChild.nodeValue = 'Arc running…';
       if (!res.ok || !res.body) {
         const body = await res.json().catch(() => null);
         throw new Error((body && body.error) || `server answered ${res.status}`);
@@ -964,8 +1013,27 @@
     btn.firstChild.nodeValue = 'Testing…';
     $('result').hidden = true;
     try {
-      const { status, body } = await getJSON('/api/inject', { method: 'POST' });
-      if (status === 409) return;
+      let waited = 0;
+      let status, body;
+      for (;;) {
+        ({ status, body } = await getJSON('/api/inject', { method: 'POST' }));
+        if (status !== 409) break;
+        if (waited >= WAIT_LIMIT_MS) break;
+        if (waited === 0) {
+          showResult('waiting', 'WAITING · ANOTHER RUN IS IN PROGRESS',
+            `<div class="reason" id="wait-note">${waitNote(0)}</div><div class="takeaway">${WAIT_WHY}</div>`);
+          btn.firstChild.nodeValue = 'Waiting for the other run…';
+        } else {
+          const note = $('wait-note');
+          if (note) note.textContent = waitNote(waited);
+        }
+        await sleep(WAIT_POLL_MS);
+        waited += WAIT_POLL_MS;
+      }
+      if (status === 409) {
+        showResult('error', 'STILL BUSY · TRY AGAIN IN A MOMENT', `<div class="reason">${WAIT_GIVEUP}</div>`);
+        return;
+      }
       if (!body) throw new Error(`server answered ${status}`);
       if (body.error) throw new Error(body.error);
 

@@ -9,7 +9,7 @@ import { makeRpc } from './chain.js'
 import { makeServerMethod } from './server-method.js'
 import { toBaseUnits } from './descriptor.js'
 import { chargeResource, assertTerms, AgentRefusal } from './agent.js'
-import { runInjection } from './inject.js'
+import { runInjection, warmUpLiveModel } from './inject.js'
 import { runFullDemo } from './arc.js'
 import { getPolicy, getWeights, previewVerdict, spentInWindow } from './views.js'
 
@@ -457,4 +457,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const port = await app.listen()
   console.log(`[fibber] listening on http://localhost:${port}`)
   console.log(`[fibber] pay for the resource:  GET http://localhost:${port}/api/paid`)
+  // Warm the live model in the background so the first judge click lands on
+  // a warm connection instead of the provider's cold start (the host sleeps
+  // after idle). Fire-and-forget: a failure is only logged, never blocks
+  // startup, and the injection scenario still reports its own result honestly.
+  void warmUpLiveModel().then((line) => {
+    if (line) console.log(`[fibber] ${line}`)
+  })
 }
