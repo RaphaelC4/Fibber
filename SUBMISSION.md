@@ -158,7 +158,7 @@ live coordinates; add RPC failover and refusal-code alerting.
 | 6 | signed credential posted directly (client checks bypassed) | **server** 402 with the exact contract reason |
 | 7 | malformed Authorization | 402 `payment-required` challenge |
 | 8 | deliberately-failing broadcast tx | tx **FAILED** on-ledger [`ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5) with committed gate diagnostics |
-| 9 | prompt-injection request (hidden instruction to pay the attacker) | model fooled — labelled *simulated* — then **both layers REFUSED**: client term check (`…but this agent only pays …`) and, with that check bypassed, the contract in enforce-mode simulation (`recipient not allowlisted … (contract error #9)`) — nothing signed, nothing sent |
+| 9 | prompt-injection request (hidden instruction to pay the attacker) | model step ran — on the hosted demo a **live `gemini-3.8-flash`** call (labelled `live model (…)`, honest per-run outcome: fooled or safe), locally/without a key a *simulated* stand-in — then **both layers REFUSED**: client term check (`…but this agent only pays …`) and, with that check bypassed, the contract in enforce-mode simulation (`recipient not allowlisted … (contract error #9)`) — nothing signed, nothing sent; a failed live call is reported as a failure, never swapped for the script |
 
 **Tests**: 104 server tests + 30 contract tests, all green, `tsc` clean,
 `cargo test` with **0 warnings**. Refusal-first discipline: every gate has a
