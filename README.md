@@ -20,9 +20,22 @@ everywhere: an error is a refusal, never a pass.
 > click **Run full demo**. (Free instance: after ~15 min idle it sleeps, so
 > the first load takes ~30–60 s to wake.)
 >
+> **▶ Demo video: https://youtu.be/9Br0Lyc4_C0** — the same story in ~2 min,
+> if you'd rather watch first.
+>
 > **Stellar testnet only — no real funds anywhere.** Every contract ID, tx hash
 > and scenario below is live on testnet and recorded in
 > [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md).
+
+**Check it in 30 seconds** (prerequisites: **Node 22+**, git — nothing else):
+
+| what | how |
+| ---- | --- |
+| run it | `git clone https://github.com/RaphaelC4/Fibber fibber && cd fibber/server && cp .env.testnet .env && npm install && npm start` |
+| watch it | [~2-min demo video](https://youtu.be/9Br0Lyc4_C0) — policy → allowed payment → refusals with exact reasons → self-reset |
+| tests | `npm test` → **104/104** · `cd contracts && cargo test` → **30/30** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo (needs the [Stellar CLI](https://developers.stellar.org/docs/tools/stellar-cli/install-cli)) |
+| contracts (testnet) | wallet `CAI43NYELRN2HZO7PVEBIJDEQ2NYBNVPVWENMDT2XKX7GUXVXZ565HZJ` · scorer `CAQDU6NRFEWHXDBL6QUE3UAMV4UQCL2LZT6DFYVEQ622L27QCT5ZSVQW` · test USDC `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
+| example txs | [payment settled `374232c1…`](https://stellar.expert/explorer/testnet/tx/374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc) · [gate failure committed on-ledger `ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5) · every other hash in [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md) |
 
 ---
 
@@ -61,6 +74,28 @@ Open **http://localhost:8787**. Three buttons:
   Nothing is signed, nothing is sent.
 
 The same single-payment loop from the terminal: `npm run agent`.
+
+### The 2-minute journey (script for the demo video / a judge's click-through)
+
+What **Run full demo** plays, in order — every beat is on-chain and every
+line below is what the page actually shows:
+
+1. **Owner sets the policy** — a fresh rolling window installs on-chain
+   (budget, token + recipient allowlist, risk threshold).
+2. **Agent pays an allowed merchant** → **PAID**: MPP receipt + tx link,
+   score below threshold (e.g. `score=0`).
+3. **A risky payment** (first-time recipient, budget nearly gone) →
+   **REFUSED** with the exact contract reason:
+   `risk veto: … (contract error #2) — scorer returned 80/100 (S2, S3, S4)`
+   — no funds move.
+4. **An over-budget payment** → **REFUSED**:
+   `daily budget exceeded: … (contract error #7)`.
+5. **Fail-closed beats** — scorer paused → `#1`, wallet paused → `#10`.
+6. **The arc resets itself** (policy restored, unpauses) so the next judge
+   starts clean.
+
+The refusal reasons above are verbatim contract output; the tx links stream
+into the page live. Same story on [video](https://youtu.be/9Br0Lyc4_C0).
 
 `.env.testnet` is committed **on purpose**: the keys inside control only this
 testnet deployment (the wallet is a *contract* — those keys cannot sign for it
@@ -102,12 +137,22 @@ contracts. Money only ever moves through the bottom path.
 
 ## Who it's for
 
-A team whose **agents pay for APIs**: a CI bot buying compute, an ops agent
-renewing domains, a research agent buying data. One finance owner sets the
-policy **once** — budget per rolling window, which tokens, which merchants,
-how risky a payment may be — and agents propose payments all day without ever
-holding a key that can exceed it. Anything unusual is vetoed on-chain and
-comes back as a refusal *with a reason*, not as a surprise on the company card.
+**One first user: the operator of an agent that pays for APIs.** Concretely:
+a small team whose automation buys things all day — a CI bot purchasing
+compute, a research agent buying datasets — and the *human* on the hook when
+money leaves the account. Their problem, in their terms: *"I want the agent
+to pay without me approving every transaction, but only to vendors I trust,
+only from this period's budget, and never above a risk line I'd have to
+defend."* Today they get a hot wallet (one poisoned instruction drains it),
+a session key (a static grant that fails client-side and rubber-stamps
+everything it signs), or manual approval (the agent stops being useful).
+
+Fibber is the missing option: the owner sets the policy **once, on-chain** —
+budget per rolling window, which tokens, which merchants, how risky a
+payment may be — and agents propose payments all day without ever holding a
+key that can exceed it. Anything unusual is vetoed on-chain and comes back as
+a refusal *with a reason*, not as a surprise on the company card. Why
+existing wallet permissions don't cover it: see the comparison below.
 
 > **Demo window:** the shipped policy uses a **5-minute rolling window** so
 > judges can run the demo back-to-back — spend ages out within minutes and
@@ -353,6 +398,28 @@ mistakable for "paid".
 - **No mainnet, no other chains/tokens, no dashboard** beyond the one page
 - **No custodial key handling** — the agent key lives in the server's env for
   the demo; the wallet's key does not exist
+
+---
+
+## Built during the event (Dec 14–29, 2026)
+
+The submission window opened Dec 14 16:00 UTC; this repository's history
+starts with it — first commit `ccf61cf` (Dec 14, "Spec, research, and README
+baseline") and every commit since is dated inside the window
+([full history](https://github.com/RaphaelC4/Fibber/commits/main);
+56+ commits as of Dec 18). Key dates, all traceable in git and
+[`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md):
+
+| date | milestone |
+| ---- | --------- |
+| Dec 14 | spec + research baseline; **Spike 0**: `__check_auth` gate vetoes at threshold, fails closed |
+| Dec 15 | **Spike 1** (stock MPP SDK rejects contract payers → thin client+server plan); real scorer contract landed; contracts deployed to testnet and scenarios 1–8 ran live (recorded in `scripts/DEPLOYMENT.md`) |
+| Dec 16 | GitHub URL finalised in quick start + submission text |
+| Dec 17 | MIT license, CI, one-command wasm-parity proof; self-resetting one-click demo arc; hosted demo live (Render); demo video recorded; architecture/threat-model docs |
+| Dec 18 | injection scenario + MCP endpoint, live-model wiring (Gemini), Phase 4 regression: 104+30 tests green, verify-wasm PASS, arc 16/16, stranger dry-run clean |
+
+No prior work is claimed as hackathon work: everything in this repo was
+committed during the window, and `git log` proves it.
 
 ---
 

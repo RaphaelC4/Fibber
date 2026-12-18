@@ -27,6 +27,8 @@ veto power over every payment.
   first load may take ~30–60 s while it wakes). The same one-page UI ships
   in the repo (`server/static/index.html`) and runs locally with one command
   below.
+- **Demo video: https://youtu.be/9Br0Lyc4_C0** (~2 min: policy → allowed
+  payment → refusals with exact reasons → reset).
 
 ---
 
