@@ -4,6 +4,9 @@
 
 **The agent wallet that says no.**
 
+**▶ Live demo: https://fibber-demo.onrender.com** — open it and click
+**Run full demo** (no install; free instance wakes in ~30–60 s).
+
 A Stellar smart account (Soroban contract) where a **human sets a spending
 policy once** — budget per rolling window, token allowlist, recipient
 allowlist, risk threshold — and an **agent proposes payments** over one rail
