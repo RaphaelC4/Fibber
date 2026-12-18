@@ -736,7 +736,7 @@
     const cells = [
       ['Wallet', shortAddr(s.wallet), 'smart contract that holds the funds and runs the gate', s.wallet],
       ['Agent', shortAddr(s.agent), 'holds only its own key; it cannot move funds alone', s.agent],
-      ['Merchant', shortAddr(s.merchant), 'the only allowlisted recipient', s.merchant],
+      ['Merchant', shortAddr(s.merchant), `the merchant this demo pays — 1 of ${s.policy.recipientAllowlist.length} allowlisted on-chain`, s.merchant],
       ['Token', shortAddr(s.token), 'SEP-41 testnet USDC, 7 decimals', s.token],
     ];
     $('ids').innerHTML = cells.map(([lbl, val, note, full]) => `

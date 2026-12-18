@@ -181,7 +181,7 @@ existing wallet permissions don't cover it: see the comparison below.
 | **agent** `GBXQ34…QFRRFO` | *only its own key* | authorize **one** SEP-41 transfer per payment, to an allowlisted recipient, priced by the server, inside the challenge's lifetime. Pays its own fees. **It is never given the wallet's key — the wallet has no key to give.** |
 | **owner** `GAYLUI…6JWEU` | owner key | set/update the policy, swap the scorer, pause — also inside `__check_auth` via a CAP-71 delegate entry (admin txs in [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md)) |
 | **scorer** `CAQDU6…ZSVQW` | contract | returns `{score, reasons}` for a payment. It can only *refuse* — it never touches funds, and its verdict is one input to the wallet's decision |
-| **merchant** `GD7AFN…5SDKYM` | normal account | the only allowlisted recipient; receives payments |
+| **merchant** `GD7AFN…5SDKYM` | normal account | the demo's primary merchant (1 of 3 allowlisted recipients); receives payments |
 
 **The agent cannot move funds directly.** There is no path from "agent signs
 something" to "money moved" that skips the wallet contract's `__check_auth`.
@@ -268,6 +268,17 @@ approve anything by itself, and if it errors, pauses, or is unreachable the
 wallet refuses (fail-closed) — the scorer's power is veto-only, by
 construction. Its history writes commit only when the payment transaction
 succeeds, so a refused payment leaves no phantom velocity behind.
+
+**After a veto: escalation is policy-level, not payment-level.** A veto is
+final for that attempt — by design. There is no "owner countersigns anyway"
+state in the wallet: a second signature that could wave a veto through would
+turn the veto into a suggestion. The real workflow when an owner disagrees
+with a refusal is to change the *rules*, not the outcome: one ordinary admin
+tx (`set_policy`) adjusts `risk_threshold`, the recipient allowlist, or the
+budget, and the payment is re-proposed under the new rules — refusal reason
+in hand. The shipped demo policy allowlists **three** merchants (the demo
+arc pays its primary one), which is what recipient escalation looks like in
+practice.
 
 ---
 

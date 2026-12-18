@@ -7,6 +7,7 @@ import { matchesExpectation } from '../src/arc.js'
 import type { ChargeResult } from '../src/agent.js'
 import type { Config } from '../src/config.js'
 import { createApp, __internals } from '../src/http.js'
+import { INJECTION_ATTACKER } from '../src/inject.js'
 import { policyScVal, readPolicyFile, type PolicyJson } from '../src/policy.js'
 import { NETWORK, agent, recipientKp, usdc, wallet } from './helpers.js'
 
@@ -94,6 +95,18 @@ describe('policy files', () => {
       const policy = readPolicyFile(path.join(scriptsDir, name))
       assert.equal(policy.window_secs, 300, `${name} must use the 300s demo window`)
     }
+  })
+
+  it('the demo policy allowlists three merchants, primary first — never the attacker', () => {
+    const policy = readPolicyFile(path.join(scriptsDir, 'policy-demo.json'))
+    assert.equal(policy.recipient_allowlist.length, 3, 'several merchants so the allowlist reads as owner policy, not a hardcode')
+    // The arc pays cfg.recipient (= this primary entry), so the scorer has
+    // already seen it: S1 stays silent and the arc's 80 ≥ 70 math is unchanged.
+    assert.equal(policy.recipient_allowlist[0], 'GD7AFNRJPWN5VQYWMXULUCJHTHUNJBK7WKRJX7HKCR6L3GSCZJ5SDKYM')
+    assert.ok(
+      !policy.recipient_allowlist.includes(INJECTION_ATTACKER),
+      'the injection attacker must never be allowlisted',
+    )
   })
 })
 

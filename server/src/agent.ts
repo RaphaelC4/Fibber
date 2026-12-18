@@ -242,6 +242,9 @@ export async function chargeResource(cfg: Config, server: rpc.Server, url: strin
   try {
     credential = await createCredential(cfg, server, challenge, amount, expiresSeconds)
   } catch (error) {
+    // Log the real object with its stack: a dependency can throw a plain
+    // object, and String(object) alone made failed runs undiagnosable.
+    console.error('[fibber/agent] credential build failed:', error)
     if (error instanceof AgentRefusal) return { paid: false, status: 0, reason: error.message, context }
     return {
       paid: false,

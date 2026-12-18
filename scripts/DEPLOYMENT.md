@@ -15,7 +15,7 @@ keys, zero value, and it is what makes the demo one command (see README).
 | deployer | `GBHIJN76TNTD745C7YCMKAZH2AUGDR7AKEMCB3POKA674AJVMIHWW4FH` | pays WASM upload + deploy fees          |
 | owner    | `GAYLUIHCNDPY567BHIXPJJSTPXN5IQGS5OZT5RDUBLXXPHKLEIP6JWEU` | wallet administration (delegate on `__check_auth`) |
 | agent    | `GBXQ343GDZ3YTG6H5TML65FAIED4LVFYPVN4IHKZU7PMQ2GJHBQFRRFO` | proposes payments; pays tx fees           |
-| merchant | `GD7AFNRJPWN5VQYWMXULUCJHTHUNJBK7WKRJX7HKCR6L3GSCZJ5SDKYM` | the only allowlisted recipient           |
+| merchant | `GD7AFNRJPWN5VQYWMXULUCJHTHUNJBK7WKRJX7HKCR6L3GSCZJ5SDKYM` | the demo's primary merchant (1 of 3 allowlisted) |
 
 ## Contracts
 

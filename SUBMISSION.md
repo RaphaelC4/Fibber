@@ -65,6 +65,12 @@ budget +20). Same inputs, same output, every time. Its power is **veto-only**
 by construction: it can refuse, never approve-by-itself, never touch funds,
 and if it errors or pauses the wallet refuses.
 
+**After a veto, escalation is policy-level, not payment-level** — a veto is
+final for that attempt (no countersign state exists that could wave it
+through). The owner changes the *rules* with one ordinary admin tx
+(`set_policy`: threshold, allowlist, budget) and re-proposes; the shipped
+demo policy allowlists three merchants (the arc pays its primary one).
+
 The gate runs in the **contract auth path, not client code** — proven two
 ways on testnet:
 
