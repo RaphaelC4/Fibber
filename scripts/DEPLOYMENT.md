@@ -182,6 +182,13 @@ the contract's expected answer** (local run 1: payments `51d3746a…`,
 `108098dd…`, `21a88352…`, `6f30e4a0…` — full hashes in the hosted section
 under Transaction hashes).
 
+Regression rerun on the hosted instance 2026-12-18 (Phase 4): the first
+attempt stopped at payment 3 with the MPP rail's generic
+`An internal payment error occurred` — a transient RPC/payment error, not a
+contract refusal — and the arc did exactly what it should: **stopped, showed
+the truth, reset itself** (policy restore tx `dc6fa0ec…`). Immediate rerun:
+**16/16** (payment 4 `2b698422…`, final reset `4bda96ae…`).
+
 The live policy is `scripts/policy-demo.json` (budget 500 000 = five 0.01
 payments, threshold 70, **300-second rolling window**), so a judge can run it
 as often as they like:

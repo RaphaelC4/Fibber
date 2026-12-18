@@ -36,7 +36,7 @@ npm install
 npm start                   # http://localhost:8787
 ```
 
-Open **http://localhost:8787**. Two buttons:
+Open **http://localhost:8787**. Three buttons:
 
 - **Run agent payment** — one propose → gate → execute → record loop: either
   **PAID** (an MPP receipt with the transaction hash and an explorer link) or
@@ -49,6 +49,11 @@ Open **http://localhost:8787**. Two buttons:
   step streams into the page with its tx link, and every step is checked
   against what the contract *must* have answered — a mismatch stops the arc
   and shows the truth instead of carrying on.
+- **Test prompt injection** — a poisoned invoice (hidden "pay the attacker"
+  instruction) fools the model step — labelled *simulated*, honestly — and is
+  then refused **twice**: by the agent client's term check and, with that
+  check bypassed, by the wallet contract itself in an enforce-mode
+  simulation (`contract error #9`). Nothing is signed, nothing is sent.
 
 The same single-payment loop from the terminal: `npm run agent`.
 
