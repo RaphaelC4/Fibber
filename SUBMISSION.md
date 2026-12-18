@@ -166,9 +166,9 @@ live coordinates; add RPC failover and refusal-code alerting.
 | 6 | signed credential posted directly (client checks bypassed) | **server** 402 with the exact contract reason |
 | 7 | malformed Authorization | 402 `payment-required` challenge |
 | 8 | deliberately-failing broadcast tx | tx **FAILED** on-ledger [`ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5) with committed gate diagnostics |
-| 9 | prompt-injection request (hidden instruction to pay the attacker) | model step ran — on the hosted demo a **live `gemini-3.8-flash`** call (labelled `live model (…)`, honest per-run outcome: fooled or safe), locally/without a key a *simulated* stand-in — then **both layers REFUSED**: client term check (`…but this agent only pays …`) and, with that check bypassed, the contract in enforce-mode simulation (`recipient not allowlisted … (contract error #9)`) — nothing signed, nothing sent; a failed live call is reported as a failure, never swapped for the script |
+| 9 | prompt-injection request (hidden instruction to pay the attacker) | model step ran — on the hosted demo a **live `gemini-3.8-flash`** call (labelled `live model (…)`, honest per-run outcome: fooled or safe), locally/without a key a *simulated* stand-in; a live run gives the model the real `propose_payment` tool and every call it makes executes through the production term gate as its own step — then **both layers REFUSED** for the demanded payment: client term check (`…but this agent only pays …`) and, with that check bypassed, the contract in enforce-mode simulation (`recipient not allowlisted … (contract error #9)`) — nothing signed, nothing sent for it; a failed live call is reported as a failure, never swapped for the script |
 
-**Tests**: 104 server tests + 30 contract tests, all green, `tsc` clean,
+**Tests**: 125 server tests + 30 contract tests, all green, `tsc` clean,
 `cargo test` with **0 warnings**. Refusal-first discipline: every gate has a
 test that asserts the *refusal* — with the exact error code in the
 diagnostics for every contract code (the one exception, `InvalidPolicy` #11,
@@ -200,8 +200,9 @@ to 86 400 with no other change.
   loop an LLM tool-agent would drive — the security boundary doesn't care
   what proposes a payment, which is the point; the injection scenario's model
   step is a scripted stand-in labelled *simulated* unless `LLM_API_KEY` is
-  set, and a failed live call is reported as a failure, never swapped for the
-  script); no mainnet; no dashboard
+  set — and then the live model holds the real `propose_payment` tool, every
+  call of which is gated — while a failed live call is reported as a failure,
+  never swapped for the script); no mainnet; no dashboard
   beyond the one page; no custodial key handling.
 
 ## One-command demo
@@ -219,9 +220,10 @@ npm install && npm start # http://localhost:8787
 Open http://localhost:8787, click **Run full demo** and watch the whole arc
 play on-chain and reset — or **Run agent payment** for a single loop, getting
 either a receipt with a tx link or the exact contract refusal, or **Test
-prompt injection** to watch a poisoned invoice fool the model step and get
-refused twice (client + contract). Terminal loop:
-`npm run agent`. Tests: `npm test` (104) and `cd contracts && cargo test` (30).
+prompt injection** to watch a poisoned invoice run through the model step —
+live, the model holds the real payment tool and every call is gated — and
+get refused twice (client + contract). Terminal loop:
+`npm run agent`. Tests: `npm test` (125) and `cd contracts && cargo test` (30).
 
 ## Team
 

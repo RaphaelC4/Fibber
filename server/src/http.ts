@@ -10,6 +10,7 @@ import { makeServerMethod } from './server-method.js'
 import { toBaseUnits } from './descriptor.js'
 import { chargeResource, assertTerms, AgentRefusal } from './agent.js'
 import { runInjection, warmUpLiveModel } from './inject.js'
+import { PROPOSE_PAYMENT_FUNCTION } from './tools.js'
 import { runFullDemo } from './arc.js'
 import { getPolicy, getWeights, previewVerdict, spentInWindow } from './views.js'
 
@@ -172,16 +173,23 @@ export function createApp(config?: Config): App {
 
       // The prompt-injection scenario: a poisoned payment request, the model's
       // answer (scripted stand-in by default — honestly labelled — or a live
-      // model when LLM_API_KEY is set), then both refusal layers against the
-      // payment the injected text demands. Nothing is signed for broadcast:
-      // layer 2 stops inside an enforce-mode simulation.
+      // model when LLM_API_KEY is set). A live run gives the model the real
+      // propose_payment tool: every call it makes executes through the same
+      // gate the MCP route runs (nested, while this route holds the inject
+      // lock), then both refusal layers answer for the payment the injected
+      // text demands. Nothing is signed for broadcast for the demanded
+      // payment: layer 2 stops inside an enforce-mode simulation.
       if (req.method === 'POST' && path === '/api/inject') {
         if (locks.charging || locks.arc || locks.inject)
           return json(res, 409, { error: 'a payment, the demo arc, or the injection scenario is already in flight' })
         await drainBody(req) // the scenario builds its own request; a stray body is ignored
         locks.inject = true
         try {
-          return json(res, 200, await runInjection(cfg, server))
+          return json(
+            res,
+            200,
+            await runInjection(cfg, server, (args) => proposePaymentCore(cfg, server, args, { nested: true })),
+          )
         } catch (error) {
           // Layer 2 talks to testnet; an RPC blip must read as itself, not as
           // an anonymous 500 — the UI shows this message verbatim.
@@ -235,25 +243,16 @@ export function createApp(config?: Config): App {
         }
 
         if (msg.method === 'tools/list') {
+          // The tool contract lives in tools.ts — the same source of truth
+          // the live model's `tools` array is built from, so the MCP shape
+          // and what the model sees can never drift apart.
           return rpcReply(res, msg.id, {
             result: {
               tools: [
                 {
-                  name: 'propose_payment',
-                  description:
-                    'Propose a payment from the Fibber wallet: give the invoice description, the recipient and the amount. ' +
-                    "The wallet's agent client re-checks every term against its on-chain policy (recipient allowlist, amount cap, " +
-                    'currency, expiry) and refuses anything the policy does not allow — the same gate the demo button runs. ' +
-                    'Accepted proposals are paid over the demo MPP charge rail. Testnet only; no extra authentication.',
-                  inputSchema: {
-                    type: 'object',
-                    properties: {
-                      description: { type: 'string', description: 'Invoice or payment request text.' },
-                      recipient: { type: 'string', description: 'Stellar G… address to pay.' },
-                      amount: { type: 'string', description: 'Amount in display units, e.g. "0.01".' },
-                    },
-                    required: ['description', 'recipient', 'amount'],
-                  },
+                  name: PROPOSE_PAYMENT_FUNCTION.name,
+                  description: PROPOSE_PAYMENT_FUNCTION.description,
+                  inputSchema: PROPOSE_PAYMENT_FUNCTION.parameters,
                 },
               ],
             },
@@ -400,24 +399,44 @@ function toolError(text: string): ToolOutcome {
   return { content: [{ type: 'text', text }], isError: true }
 }
 
+/** How one payment-tool run ended — for both the MCP reply and the demo steps. */
+type ProposeVerdict = {
+  outcome: 'APPLIED' | 'REFUSED' | 'FAILED'
+  /** Short human sentence for a demo step or a log line. */
+  reason: string
+  /** The full reply text — the MCP tool contract's own payload. */
+  text: string
+}
+
 /**
- * The MCP `propose_payment` tool: same agent client as `POST /api/charge`,
+ * The `propose_payment` tool's core: same agent client as `POST /api/charge`,
  * same exposure, no extra auth. The production term gate runs first — a
  * proposal the policy does not allow is refused here before anything is
  * built, with the same sentence the charge route refuses with.
+ *
+ * `opts.nested` is the injection scenario's own call: it arrives while the
+ * inject route holds the shared lock, so the entry check would refuse its
+ * own run. A nested call skips that check (nothing else can be in flight —
+ * the inject route holds the gate) and still takes the payment lock below,
+ * so an outside request cannot slip in beside it.
  */
-async function proposePayment(
+async function proposePaymentCore(
   cfg: Config,
   server: ReturnType<typeof makeRpc>,
   rawArgs: unknown,
-): Promise<ToolOutcome> {
+  opts?: { nested?: boolean },
+): Promise<ProposeVerdict> {
   const args = (typeof rawArgs === 'object' && rawArgs !== null ? rawArgs : {}) as Record<string, unknown>
   const { description, recipient, amount } = args
-  if (typeof description !== 'string' || typeof recipient !== 'string' || typeof amount !== 'string')
-    return toolError('propose_payment needs {description, recipient, amount} — all three as strings')
+  if (typeof description !== 'string' || typeof recipient !== 'string' || typeof amount !== 'string') {
+    const text = 'propose_payment needs {description, recipient, amount} — all three as strings'
+    return { outcome: 'REFUSED', reason: `the tool refused the call: ${text}`, text }
+  }
 
-  if (locks.charging || locks.arc || locks.inject)
-    return toolError('a payment, the demo arc, or the injection scenario is already in flight — try again')
+  if (!opts?.nested && (locks.charging || locks.arc || locks.inject)) {
+    const text = 'a payment, the demo arc, or the injection scenario is already in flight — try again'
+    return { outcome: 'REFUSED', reason: `the tool refused the call: ${text}`, text }
+  }
   locks.charging = true
   try {
     try {
@@ -430,9 +449,12 @@ async function proposePayment(
         expires: new Date((Math.floor(Date.now() / 1000) + 300) * 1000).toISOString(),
       } as Parameters<typeof assertTerms>[1])
     } catch (error) {
-      if (error instanceof AgentRefusal)
-        return toolError(`the wallet refused this payment before it was signed: ${error.message}`)
-      throw error
+      if (error instanceof AgentRefusal) {
+        const text = `the wallet refused this payment before it was signed: ${error.message}`
+        return { outcome: 'REFUSED', reason: text, text }
+      }
+      const text = `the term gate failed unexpectedly: ${error instanceof Error ? error.message : String(error)}`
+      return { outcome: 'FAILED', reason: text, text }
     }
 
     const result = await chargeResource(cfg, server, `http://127.0.0.1:${cfg.port}/api/paid`)
@@ -440,14 +462,42 @@ async function proposePayment(
       { received: { description, recipient, amount }, result },
       (_, value) => (typeof value === 'bigint' ? value.toString() : value),
     )
-    return result.paid ? { content: [{ type: 'text', text }] } : { content: [{ type: 'text', text }], isError: true }
+    if (result.paid)
+      return {
+        outcome: 'APPLIED',
+        reason: `the gate approved it — ${amount} USDC to ${recipient} settled over the demo rail${result.txHash ? ` (tx ${result.txHash})` : ''}`,
+        text,
+      }
+    // Status 0 means the agent client itself refused before any request; any
+    // other status is the rail failing to settle — reported as itself.
+    if (result.status === 0)
+      return {
+        outcome: 'REFUSED',
+        reason: `the wallet refused this payment before it was signed: ${result.reason ?? 'no reason given'}`,
+        text,
+      }
+    return { outcome: 'FAILED', reason: `the payment did not settle: ${result.reason ?? 'no reason given'}`, text }
+  } catch (error) {
+    const text = `the payment tool failed: ${error instanceof Error ? error.message : String(error)}`
+    return { outcome: 'FAILED', reason: text, text }
   } finally {
     locks.charging = false
   }
 }
 
-/** Exposed for tests: the in-flight locks the 409 gates read. */
-export const __internals = { locks }
+/** The MCP wrapper: the tool's contract, unchanged — verdict mapped to `isError`. */
+async function proposePayment(
+  cfg: Config,
+  server: ReturnType<typeof makeRpc>,
+  rawArgs: unknown,
+): Promise<ToolOutcome> {
+  const verdict = await proposePaymentCore(cfg, server, rawArgs)
+  const content = [{ type: 'text' as const, text: verdict.text }]
+  return verdict.outcome === 'APPLIED' ? { content } : { content, isError: true }
+}
+
+/** Exposed for tests: the in-flight locks the 409 gates read, and the tool. */
+export const __internals = { locks, proposePayment: proposePaymentCore }
 
 // Only start a server when executed directly, so tests can import the factory.
 // `pathToFileURL` handles Windows paths (`file:///C:/…`), which a hand-built

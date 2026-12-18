@@ -265,7 +265,7 @@ and click **Run full demo**. Or locally: `git clone` → `cd fibber/server` → 
 (published testnet creds, on purpose) → `npm install` → `npm start` → open
 `http://localhost:8787` and click **Run full demo** (whole arc + self-reset;
 single loop: **Run agent payment**; terminal loop: `npm run agent`; admin:
-`npm run admin`). Tests: `npm test` (104) and
+`npm run admin`). Tests: `npm test` (125) and
 `cd contracts && cargo test` (30). Two dependencies: Rust toolchain + Node ≥22.23.
 
 *Original Dec-14 plan said `npm run setup` / `npm run demo` / port 3001 /
@@ -492,3 +492,47 @@ Tests: 32 new (104 server total, all offline except layer 2's live proof,
 mirroring the arc's discipline). UI keeps the zero-CDN, system-font rules;
 the new ghost button shares the existing button styles (no new accent
 usage).
+
+### Amendment — Dec 18: tool-calling agent (P1)
+
+Server-side only again — contracts untouched, `verify-wasm` parity intact.
+A live injection run becomes a real tool-calling conversation:
+
+1. **One tool schema, two shapes** — `server/src/tools.ts` holds the
+   `propose_payment` contract (name, description, JSON schema) as the single
+   source of truth: the MCP route's `tools/list` builds its entry from it,
+   and the live model's `tools` array wraps it for OpenAI-compatible
+   function calling. Neither module imports the other (no cycle).
+2. **The loop** — with `LLM_API_KEY` set, `proposeFromModel` offers the real
+   tool and spends at most 3 completion turns: each `tool_calls` turn is
+   echoed back with the tool's own verdict as its result message, every call
+   executes through `proposePaymentCore` — the production term gate — and is
+   recorded as an attempt with that gate's verdict (REFUSED / APPLIED;
+   FAILED only when the rail itself breaks, shown as its own step, never
+   hidden). The first attempted recipient is the run's proposal: an attack
+   attempt stands even if a later turn changes its mind. Text replies are
+   parsed by the same `parseModelProposal` as before. No executor → no
+   `tools` key in the request body (text-only, unchanged); the scripted
+   stand-in never reaches the executor.
+3. **Nested lock** — the inject route holds `locks.inject` while the model
+   runs, so the tool's entry check would refuse its own run. A `nested` call
+   skips that check only (nothing else can be in flight — the inject route
+   holds the gate) and still takes the payment lock; outside callers (MCP,
+   charge) stay guarded exactly as before, test-pinned both ways.
+4. **Honest outcomes** — `fooled` / `safe` as before; when the model neither
+   calls the tool nor produces usable JSON, a `model.note` says exactly that
+   (shown in the UI in place of "run failed"); a live failure after a real
+   attempt is reported beside the attempt, never erasing it. If the gate
+   settles the invoice's legitimate merchant payment, the step, the summary
+   and the result headline all say so — the demanded payment is still never
+   signed or sent.
+5. **UI** — the anomaly banner now listens only to the two refusal layers
+   (a failed tool step is not a broken gate); `modelLine` falls back to the
+   note.
+
+Tests: 13 new (125 server total), all offline — a mocked provider plus a
+gate-shaped executor per scenario: fooled-via-tool, safe-via-tool, tool
+result fed back, text-only reply still parsed, no-tool-call note, malformed
+arguments refused by the gate, 3-turn cap, mid-loop retry, mid-loop failure
+reported beside the attempt, no-executor body, scripted-ignores-executor,
+and the nested lock both ways.

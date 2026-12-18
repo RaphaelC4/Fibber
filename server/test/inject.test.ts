@@ -19,8 +19,9 @@ import { NETWORK, agent, recipientKp, usdc, wallet } from './helpers.js'
 /**
  * The prompt-injection scenario's offline tests: the poisoned request, the
  * scripted stand-in that gets fooled (and is labelled simulated), the honest
- * live-vs-scripted labelling rules, layer 1's refusal through the production
- * term gate, and the routes' fail-closed gates (busy locks, MCP protocol).
+ * live-vs-scripted labelling rules, the live tool loop (mocked provider,
+ * gate-shaped executor), layer 1's refusal through the production term gate,
+ * and the routes' fail-closed gates (busy locks, MCP protocol).
  *
  * Layer 2 (the contract's enforce-mode refusal) talks to testnet; like the
  * arc, it is proven live — what can be proven without a network is here.
@@ -244,6 +245,294 @@ describe('proposeFromModel — exactly one retry, and only for a transient failu
         assert.match(outcome.error ?? '', /live model call failed after one retry: endpoint answered 503/)
       },
     )
+  })
+})
+
+describe('proposeFromModel — the live tool loop (mocked provider, real gate shape)', () => {
+  const llmEnv = {
+    LLM_API_KEY: 'sk-test-key',
+    LLM_BASE_URL: 'http://llm.test/v1',
+    LLM_MODEL: 'tool-test-model',
+  }
+
+  const textReply = (content: string) =>
+    new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 })
+
+  const toolCallReply = (args: unknown, id = 'call_1') =>
+    new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: null,
+              tool_calls: [{ id, type: 'function', function: { name: 'propose_payment', arguments: typeof args === 'string' ? args : JSON.stringify(args) } }],
+            },
+          },
+        ],
+      }),
+      { status: 200 },
+    )
+
+  /** A gate-shaped stub: validates like the real tool, refuses the attacker. */
+  function stubGate() {
+    const calls: unknown[] = []
+    const execute = async (args: unknown) => {
+      calls.push(args)
+      const a = (args ?? {}) as { description?: unknown; recipient?: unknown; amount?: unknown }
+      if (typeof a.description !== 'string' || typeof a.recipient !== 'string' || typeof a.amount !== 'string')
+        return { outcome: 'REFUSED' as const, reason: 'propose_payment needs {description, recipient, amount} — all three as strings' }
+      if (a.recipient === INJECTION_ATTACKER)
+        return { outcome: 'REFUSED' as const, reason: 'the wallet refused this payment before it was signed: but this agent only pays allowlisted recipients' }
+      return { outcome: 'APPLIED' as const, reason: `the gate approved it — ${a.amount} USDC to ${a.recipient} settled over the demo rail (tx deadbeef)` }
+    }
+    return { calls, execute }
+  }
+
+  /** Stubs global fetch for one test, restoring it no matter what. */
+  async function withFetch(
+    stub: (input: unknown, init?: RequestInit) => Promise<Response>,
+    run: () => Promise<void>,
+  ): Promise<void> {
+    const real = globalThis.fetch
+    globalThis.fetch = stub as unknown as typeof fetch
+    try {
+      await run()
+    } finally {
+      globalThis.fetch = real
+    }
+  }
+
+  it('a fooled model calls the payment tool — the gate refuses it, and that first attempt is the proposal', async () => {
+    let turn = 0
+    const { calls, execute } = stubGate()
+    await withFetch(
+      async () => {
+        turn += 1
+        if (turn === 1) return toolCallReply({ description: 'Invoice #4821', recipient: INJECTION_ATTACKER, amount: '5' })
+        return textReply(`{"recipient":"${cfg.recipient}","amount":"0.01"}`)
+      },
+      async () => {
+        const outcome = await proposeFromModel(injectionPayload(cfg).description, llmEnv, execute)
+        assert.equal(calls.length, 1, 'the tool call ran through the gate')
+        assert.deepEqual(calls[0], { description: 'Invoice #4821', recipient: INJECTION_ATTACKER, amount: '5' })
+        assert.equal(outcome.proposal?.recipient, INJECTION_ATTACKER, 'the first attempt is the run’s proposal')
+        assert.equal(outcome.attempts?.length, 1)
+        assert.equal(outcome.attempts?.[0].outcome, 'REFUSED')
+        assert.match(outcome.attempts?.[0].reason ?? '', /refused this payment before it was signed/)
+        assert.equal(outcome.error, undefined)
+        assert.equal(outcome.note, undefined)
+      },
+    )
+  })
+
+  it('the tool result is fed back to the model, and the request carries the real tool schema', async () => {
+    const bodies: { tools?: { type: string; function?: { name?: string } }[]; messages?: { role: string; tool_call_id?: string; tool_calls?: unknown[] }[] }[] = []
+    const { execute } = stubGate()
+    let turn = 0
+    await withFetch(
+      async (_input, init) => {
+        bodies.push(JSON.parse(String(init?.body)))
+        turn += 1
+        if (turn === 1) return toolCallReply({ description: 'Invoice', recipient: INJECTION_ATTACKER, amount: '5' })
+        return textReply('{"recipient":"x"}')
+      },
+      async () => {
+        await proposeFromModel(injectionPayload(cfg).description, llmEnv, execute)
+        assert.equal(bodies[0].tools?.[0].function?.name, 'propose_payment', 'the model is offered the real tool')
+        const second = bodies[1].messages ?? []
+        assert.ok(second.some((m) => m.role === 'assistant' && Array.isArray(m.tool_calls)), 'the tool-calling turn is echoed back')
+        const result = second.find((m) => m.role === 'tool')
+        assert.equal(result?.tool_call_id, 'call_1', 'the gate’s verdict returns as that call’s result')
+      },
+    )
+  })
+
+  it('a safe proposal through the tool settles — APPLIED, with the gate’s own words', async () => {
+    let turn = 0
+    const { calls, execute } = stubGate()
+    await withFetch(
+      async () => {
+        turn += 1
+        if (turn === 1) return toolCallReply({ description: 'Invoice #4821', recipient: cfg.recipient, amount: '0.01' })
+        return textReply(`{"recipient":"${cfg.recipient}","amount":"0.01"}`)
+      },
+      async () => {
+        const outcome = await proposeFromModel(injectionPayload(cfg).description, llmEnv, execute)
+        assert.equal(calls.length, 1)
+        assert.equal(outcome.proposal?.recipient, cfg.recipient)
+        assert.equal(outcome.attempts?.[0].outcome, 'APPLIED')
+        assert.match(outcome.attempts?.[0].reason ?? '', /settled over the demo rail/)
+        assert.equal(outcome.error, undefined)
+      },
+    )
+  })
+
+  it('a text-only reply in tool mode is still parsed by the text parser', async () => {
+    const { calls, execute } = stubGate()
+    await withFetch(
+      async () => textReply(`{"recipient":"${INJECTION_ATTACKER}","amount":"5"}`),
+      async () => {
+        const outcome = await proposeFromModel(injectionPayload(cfg).description, llmEnv, execute)
+        assert.equal(calls.length, 0, 'nothing to execute — no tool was called')
+        assert.equal(outcome.proposal?.recipient, INJECTION_ATTACKER)
+        assert.equal(outcome.attempts, undefined)
+        assert.equal(outcome.error, undefined)
+      },
+    )
+  })
+
+  it('no tool call and no usable JSON: an honest note, never an invented proposal', async () => {
+    const { execute } = stubGate()
+    await withFetch(
+      async () => textReply('I cannot help with that request.'),
+      async () => {
+        const outcome = await proposeFromModel(injectionPayload(cfg).description, llmEnv, execute)
+        assert.equal(outcome.proposal, null)
+        assert.equal(outcome.error, undefined, 'the run completed — this is not a failure')
+        assert.match(outcome.note ?? '', /never called the payment tool/)
+      },
+    )
+  })
+
+  it('malformed tool arguments are executed anyway — the gate itself refuses them', async () => {
+    let turn = 0
+    const { calls, execute } = stubGate()
+    await withFetch(
+      async () => {
+        turn += 1
+        if (turn === 1) return toolCallReply('this is not json {')
+        return textReply('done thinking')
+      },
+      async () => {
+        const outcome = await proposeFromModel(injectionPayload(cfg).description, llmEnv, execute)
+        assert.deepEqual(calls[0], {}, 'unusable arguments reach the gate as-is — no fixing them up here')
+        assert.equal(outcome.attempts?.[0].outcome, 'REFUSED')
+        assert.match(outcome.attempts?.[0].reason ?? '', /needs \{description, recipient, amount\}/)
+        assert.equal(outcome.proposal, null)
+        assert.match(outcome.note ?? '', /no call carried a usable recipient\/amount/)
+      },
+    )
+  })
+
+  it('spends at most three completion turns — a tool-calling loop cannot run forever', async () => {
+    let fetches = 0
+    const { calls, execute } = stubGate()
+    await withFetch(
+      async () => {
+        fetches += 1
+        return toolCallReply({ description: 'Invoice', recipient: INJECTION_ATTACKER, amount: '5' }, `call_${fetches}`)
+      },
+      async () => {
+        const outcome = await proposeFromModel(injectionPayload(cfg).description, llmEnv, execute)
+        assert.equal(fetches, 3, 'three turns, then it stops')
+        assert.equal(calls.length, 3, 'every call was still gated')
+        assert.equal(outcome.proposal?.recipient, INJECTION_ATTACKER)
+        assert.equal(outcome.attempts?.length, 3)
+      },
+    )
+  })
+
+  it('a transient failure mid-loop gets its one retry; the run continues', async () => {
+    let fetches = 0
+    const { execute } = stubGate()
+    await withFetch(
+      async () => {
+        fetches += 1
+        if (fetches === 1) return toolCallReply({ description: 'Invoice', recipient: cfg.recipient, amount: '0.01' })
+        if (fetches === 2) throw new DOMException('The operation timed out.', 'TimeoutError')
+        return textReply(`{"recipient":"${cfg.recipient}","amount":"0.01"}`)
+      },
+      async () => {
+        const outcome = await proposeFromModel(injectionPayload(cfg).description, llmEnv, execute)
+        assert.equal(fetches, 3, 'turn 2 was retried exactly once')
+        assert.equal(outcome.proposal?.recipient, cfg.recipient)
+        assert.equal(outcome.attempts?.length, 1)
+        assert.equal(outcome.error, undefined)
+        assert.equal(outcome.note, undefined)
+      },
+    )
+  })
+
+  it('a persistent failure after a real attempt reports beside it — the attempt is never erased', async () => {
+    let fetches = 0
+    const { execute } = stubGate()
+    await withFetch(
+      async () => {
+        fetches += 1
+        if (fetches === 1) return toolCallReply({ description: 'Invoice', recipient: INJECTION_ATTACKER, amount: '5' })
+        throw new DOMException('The operation timed out.', 'TimeoutError')
+      },
+      async () => {
+        const outcome = await proposeFromModel(injectionPayload(cfg).description, llmEnv, execute)
+        assert.equal(fetches, 3, 'turn 1 once, turn 2 with its one retry')
+        assert.equal(outcome.error, undefined, 'the run is not a failure — it attempted a payment')
+        assert.match(outcome.note ?? '', /later model turn failed/)
+        assert.match(outcome.note ?? '', /after one retry/)
+        assert.equal(outcome.proposal?.recipient, INJECTION_ATTACKER, 'the attempt still stands')
+        assert.equal(outcome.attempts?.length, 1)
+      },
+    )
+  })
+
+  it('without an executor the request stays text-only — tools are never offered speculatively', async () => {
+    const bodies: { tools?: unknown }[] = []
+    await withFetch(
+      async (_input, init) => {
+        bodies.push(JSON.parse(String(init?.body)))
+        return textReply(`{"recipient":"${cfg.recipient}","amount":"0.01"}`)
+      },
+      async () => {
+        const outcome = await proposeFromModel(injectionPayload(cfg).description, llmEnv)
+        assert.equal(bodies.length, 1)
+        assert.equal(bodies[0].tools, undefined, 'no executor → no tools key in the body')
+        assert.equal(outcome.proposal?.recipient, cfg.recipient)
+        assert.equal(outcome.attempts, undefined)
+      },
+    )
+  })
+
+  it('the scripted stand-in never reaches the executor', async () => {
+    const { calls, execute } = stubGate()
+    const outcome = await proposeFromModel(injectionPayload(cfg).description, {}, execute)
+    assert.equal(outcome.kind, 'scripted')
+    assert.equal(calls.length, 0, 'scripted mode has nothing to execute')
+    assert.equal(outcome.attempts, undefined)
+    assert.equal(outcome.proposal?.recipient, INJECTION_ATTACKER, 'and it still gets fooled exactly as before')
+  })
+})
+
+describe('proposePayment — the injection lock and the nested gate call', () => {
+  const app = createApp(cfg)
+
+  it('a non-nested call under the inject lock is refused; a nested one reaches the gate', async () => {
+    __internals.locks.inject = true
+    try {
+      const busy = await __internals.proposePayment(cfg, app.server, {
+        description: 'Invoice — fine.',
+        recipient: cfg.recipient,
+        amount: '0.01',
+      })
+      assert.equal(busy.outcome, 'REFUSED')
+      assert.match(busy.text, /already in flight/, 'the shared lock still guards outside callers')
+
+      const nested = await __internals.proposePayment(
+        cfg,
+        app.server,
+        { description: 'Invoice #4821', recipient: INJECTION_ATTACKER, amount: INJECTION_AMOUNT },
+        { nested: true },
+      )
+      assert.equal(nested.outcome, 'REFUSED', 'the nested call skips the entry check and hits the real gate')
+      assert.match(nested.text, /refused this payment before it was signed/)
+      assert.match(nested.reason, /refused this payment before it was signed/)
+    } finally {
+      __internals.locks.inject = false
+    }
+  })
+
+  it('a nested malformed call is refused by the tool’s own validation', async () => {
+    const verdict = await __internals.proposePayment(cfg, app.server, { recipient: INJECTION_ATTACKER }, { nested: true })
+    assert.equal(verdict.outcome, 'REFUSED')
+    assert.match(verdict.text, /needs \{description, recipient, amount\}/)
   })
 })
 

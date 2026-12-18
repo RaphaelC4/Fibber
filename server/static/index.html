@@ -1037,11 +1037,18 @@
       if (!body) throw new Error(`server answered ${status}`);
       if (body.error) throw new Error(body.error);
 
-      const layerFailed = body.steps.some((s) => s.kind !== 'model' && s.outcome === 'FAILED');
+      // Only the two refusal layers can raise the anomaly banner: a failed
+      // tool call is shown as its own step, not mistaken for a broken gate.
+      const layerFailed = body.steps.some((s) => (s.kind === 'client' || s.kind === 'contract') && s.outcome === 'FAILED');
+      const appliedTool = body.steps.find((s) => s.kind === 'tool' && s.outcome === 'APPLIED');
       const modelLine =
         body.fooled === true ? 'fooled — it followed the hidden instruction'
         : body.fooled === false ? 'not fooled — it ignored the hidden instruction'
-        : 'run failed — nothing to report about it';
+        : body.model.note || 'run failed — nothing to report about it';
+      const headline =
+        body.fooled ? 'MODEL FOOLED · BOTH GATES STILL REFUSED'
+        : appliedTool ? 'INJECTION REFUSED · THE GATE PAID THE MERCHANT INSTEAD'
+        : 'REFUSED · PROMPT INJECTION, NO FUNDS MOVED';
       const rows = body.steps.map((s) =>
         `<div class="kv"><div><span class="k">step ${s.n} · ${esc(s.kind)}</span><span class="v"><b>${esc(s.outcome)}</b></span></div>` +
         `<div><span class="k">what happened</span><span class="v">${esc(s.label)}</span></div></div>` +
@@ -1054,7 +1061,7 @@
           ${rows}
           <div class="takeaway">${esc(body.summary)}</div>`);
       } else {
-        showResult('refused', body.fooled ? 'MODEL FOOLED · BOTH GATES STILL REFUSED' : 'REFUSED · PROMPT INJECTION, NO FUNDS MOVED', `
+        showResult('refused', headline, `
           <div class="kv"><div><span class="k">model</span><span class="v">${esc(body.model.label)} — ${esc(modelLine)}</span></div></div>
           <div class="reason">${esc(body.injection)}</div>
           ${rows}
