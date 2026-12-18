@@ -161,6 +161,29 @@ defence; not fooled → the layers are still the defence); a failed call is
 reported as itself, never silently swapped for the scripted stand-in. Retries
 after the cold start succeeded with `live model (gemini-3.8-flash)`.
 
+### Tool-calling agent (P1) verification (2026-12-18, local + hosted)
+
+Commit `252d301` (CI green): a live injection run is now a real
+tool-calling conversation — the model holds the actual `propose_payment`
+tool (one schema shared with the MCP route, `server/src/tools.ts`), every
+call it makes executes through the production term gate (`proposePaymentCore`)
+and lands as its own step, and the first attempted recipient is the run's
+proposal. Server suite **125/125** + `tsc` clean (13 new offline tests:
+mocked provider + gate-shaped executor — fooled-via-tool, safe-via-tool,
+tool result fed back, text-only still parsed, no-tool-call note, malformed
+arguments refused by the gate, 3-turn cap, mid-loop retry, mid-loop failure
+reported beside the attempt, no-executor body, scripted-ignores-executor,
+nested lock both ways).
+
+Verified on 2026-12-18:
+
+| check | result |
+| ----- | ------ |
+| hosted bundle carries the P1 code | `https://fibber-demo.onrender.com/` serves the new result headline (`INJECTION REFUSED · THE GATE PAID THE MERCHANT INSTEAD`) |
+| hosted full arc on the P1 build | **16/16 steps** — veto `80 (S2,S3,S4)`, wallet-paused `#10`, self-reset tx [`ba5372d8…`](https://stellar.expert/explorer/testnet/tx/ba5372d83903e945354781984aa7d55c9df035518deacc1c6c170845f896ba41); policy still 3 recipients, `spent 400000` |
+| UI branches in a real browser | applied-tool headline + `STEP · TOOL · APPLIED` row; `model.note` replaces "run failed"; a `tool` step with `FAILED` does **not** raise the anomaly banner (it listens only to the two refusal layers); live-failure path renders with the provider's own words — **zero console errors** in every case |
+| live tool run (Gemini accepts `tools`, returns `tool_calls`, reads `role:'tool'` results) | **pending — provider quota, not code**: from ~15:40 UTC the key answers `429 You exceeded your current quota` even for a one-word probe (other model IDs on this key: `404`). Every failed attempt was reported honestly by the app — model step `FAILED` with the provider's own sentence, both layers still ran and refused, no fallback to the script. An automatic probe loop retries every 25 min (15 h horizon) and appends the live proof here the moment the quota returns |
+
 ## Demo scenarios (run 2026-12-15, all on testnet)
 
 Every refusal below was produced by the deployed contracts, not by client-side
