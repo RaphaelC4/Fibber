@@ -33,7 +33,7 @@ everywhere: an error is a refusal, never a pass.
 | ---- | --- |
 | run it | `git clone https://github.com/RaphaelC4/Fibber fibber && cd fibber/server && cp .env.testnet .env && npm install && npm start` |
 | watch it | [~2-min demo video](https://youtu.be/9Br0Lyc4_C0) — policy → allowed payment → refusals with exact reasons → self-reset |
-| tests | `npm test` → **136/136** · `cd contracts && cargo test` → **30/30** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo (needs the [Stellar CLI](https://developers.stellar.org/docs/tools/stellar-cli/install-cli)) |
+| tests | `npm test` → **148/148** · `cd contracts && cargo test` → **30/30** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo (needs the [Stellar CLI](https://developers.stellar.org/docs/tools/stellar-cli/install-cli)) |
 | contracts (testnet) | wallet `CAI43NYELRN2HZO7PVEBIJDEQ2NYBNVPVWENMDT2XKX7GUXVXZ565HZJ` · scorer `CAQDU6NRFEWHXDBL6QUE3UAMV4UQCL2LZT6DFYVEQ622L27QCT5ZSVQW` · test USDC `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
 | example txs | [payment settled `374232c1…`](https://stellar.expert/explorer/testnet/tx/374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc) · [gate failure committed on-ledger `ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5) · every other hash in [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md) |
 
@@ -265,6 +265,12 @@ output, every time. The demo never calls this "AI".
 vetoes.** The UI shows the verdict *before* you pay — the preview calls the
 scorer's `preview()`, the exact computation the gate runs.
 
+In plain terms: this is a **new-recipient and burn-rate limiter** — S1 asks
+whether the payee has ever been paid before, S3 counts how fast money is
+leaving, S2/S4 measure each amount against what is left of the window's
+budget. Deliberately plain arithmetic on purpose; the point of the scorer is
+that it is a separate, fail-closed veto, not that it is clever.
+
 **Trust model:** the wallet stores the scorer address (owner-set via
 `set_scorer`); the wallet calls it *inside* `__check_auth`; the scorer's return
 is an input to the wallet's own decision. The scorer cannot move funds, cannot
@@ -300,9 +306,19 @@ it is called out honestly rather than buried.
 
 **The honest caveat:** in this demo the owner key lives in the server's env,
 because a published testnet owner key is what makes "reset the demo" one
-command. On testnet nothing of value is at risk. The single most important
-change before mainnet is moving the owner key off any server and into the
-finance owner's hands — see [Path to mainnet](#path-to-mainnet).
+command. The same published key is in the repo, so **anyone** can exercise
+owner powers on this testnet wallet before judges arrive — change the policy,
+swap the scorer, pause, even `transfer_ownership`. Almost all of that
+self-heals: the demo arc re-installs its own policy and un-pauses both
+contracts at the start of every run, and a swapped scorer is one ordinary
+`set_scorer` tx from restored (the published owner key still works). The one
+irreversible move is `transfer_ownership` — ownership would be gone
+for good. We accept that knowingly: rotating to a private owner key would
+either have to publish the new key too (no gain) or break the one-command
+demo's owner steps, and a second hosted contract would invalidate every
+recorded contract ID. On testnet nothing of value is at risk. The single most
+important change before mainnet is moving the owner key off any server and
+into the finance owner's hands — see [Path to mainnet](#path-to-mainnet).
 
 ---
 
@@ -396,10 +412,17 @@ mistakable for "paid".
   simulation of the exact authorization a compromised client would build.
   The contract answers `#9`; nothing is signed for broadcast for the
   demanded payment, nothing is sent for it
+- **rate limiting on the live-model route**: `POST /api/inject` is the only
+  endpoint that spends the shared, daily-capped model quota, so it admits one
+  run per visitor per minute plus 20 live runs per hour across everyone
+  (`server/src/rate-limit.ts`). Over-budget requests get an honest `429` with
+  a `Retry-After` — a capacity fact, never dressed as a refusal or a verdict
+  — and the check runs before any network call, so a rejected attempt costs
+  nothing
 - **a minimal MCP endpoint**: `POST /mcp` (streamable-HTTP, `initialize` /
   `tools/list` / `tools/call propose_payment`) runs the same agent client as
   `POST /api/charge` — same exposure, same refusals, no extra auth
-- **136 server tests** (refusal-first: every gate has a test that proves
+- **148 server tests** (refusal-first: every gate has a test that proves
   *refusal*, not just acceptance) + **30 contract tests** — all green
 - the diagnostics mapper (tests use a real captured veto payload)
 
@@ -427,7 +450,7 @@ The submission window opened Dec 14 16:00 UTC; this repository's history
 starts with it — first commit `ccf61cf` (Dec 14, "Spec, research, and README
 baseline") and every commit since is dated inside the window
 ([full history](https://github.com/RaphaelC4/Fibber/commits/main);
-56+ commits as of Dec 18). Key dates, all traceable in git and
+61 commits as of Dec 18). Key dates, all traceable in git and
 [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md):
 
 | date | milestone |
@@ -435,9 +458,10 @@ baseline") and every commit since is dated inside the window
 | Dec 14 | spec + research baseline; **Spike 0**: `__check_auth` gate vetoes at threshold, fails closed |
 | Dec 15 | **Spike 1** (stock MPP SDK rejects contract payers → thin client+server plan); real scorer contract landed; contracts deployed to testnet and scenarios 1–8 ran live (recorded in `scripts/DEPLOYMENT.md`) |
 | Dec 16 | GitHub URL finalised in quick start + submission text |
-| Dec 17 | MIT license, CI, one-command wasm-parity proof; self-resetting one-click demo arc; hosted demo live (Render); demo video recorded; architecture/threat-model docs |
+| Dec 17 | MIT license, CI, one-command wasm-parity proof; self-resetting one-click demo arc; hosted demo live (Render); demo video recorded (uploaded to YouTube Dec 18, 08:56 PT); architecture/threat-model docs |
 | Dec 18 | injection scenario + MCP endpoint, live-model wiring (Gemini), Phase 4 regression: 104+30 tests green, verify-wasm PASS, arc 16/16, stranger dry-run clean |
 | Dec 18 (later) | demo-run protection (waiting state on 409), 3-merchant demo policy + policy-level escalation framing, **tool-calling agent**: a live model now runs the real `propose_payment` tool through the gate, every call visible as its own step — 125+30 tests green |
+| Dec 20 | live tool-run proof with a real `gemini-3.8-flash` (tx [`2a2b159e…`](https://stellar.expert/explorer/testnet/tx/2a2b159e0b20522f14d4b3d5512fd58f4c22d9e437ea41b9abb03149189c63a3)), amount-display + `thought_signature` fixes, keep-alive self-ping, contract IDs + proof tx in the submission text, live-model rate limiting — 148+30 tests green |
 
 No prior work is claimed as hackathon work: everything in this repo was
 committed during the window, and `git log` proves it.
@@ -447,7 +471,7 @@ committed during the window, and `git log` proves it.
 ## Tests
 
 ```sh
-cd server && npm test && npm run typecheck   # 136/136, tsc clean
+cd server && npm test && npm run typecheck   # 148/148, tsc clean
 cd contracts && cargo test                  # 30/30
 node scripts/verify-wasm.mjs                # deployed wasm == fresh build == repo
 ```

@@ -18,17 +18,18 @@ veto power over every payment.
 
 ## Links
 
+- **Demo video: https://youtu.be/9Br0Lyc4_C0** (~2 min: policy → allowed
+  payment → refusals with exact reasons → reset)
+- **Live demo: https://fibber-demo.onrender.com** (Render free instance,
+  kept warm by the server's own 10-minute self-ping, so it loads fast — the
+  worst case, if both keep-alive layers miss, is one ~30–60 s cold start).
+  The same one-page UI ships in the repo (`server/static/index.html`) and
+  runs locally with one command below.
 - GitHub: https://github.com/RaphaelC4/Fibber (repo root
   is `fibber/` — the explicit `fibber` clone dir below keeps `cd fibber/server`
   working with the repo's name)
 - Testnet contracts + every tx hash: `scripts/DEPLOYMENT.md`
 - Design of record: `SPEC.md`
-- **Live demo: https://fibber-demo.onrender.com** (Render free instance;
-  first load may take ~30–60 s while it wakes). The same one-page UI ships
-  in the repo (`server/static/index.html`) and runs locally with one command
-  below.
-- **Demo video: https://youtu.be/9Br0Lyc4_C0** (~2 min: policy → allowed
-  payment → refusals with exact reasons → reset).
 
 ---
 
@@ -99,7 +100,8 @@ sign for it).
 - **Policy as code**: owner-set budget per rolling window, token +
   recipient allowlists, risk threshold — enforced on-chain in `__check_auth`
 - **Fail-closed risk gate**: separate scorer contract, veto-only, pauses and
-  errors refuse payments; rule-based signals S1–S4 with visible weights
+  errors refuse payments; rule-based signals S1–S4 with visible weights —
+  plainly, a new-recipient + burn-rate limiter, not a model
 - **Agent holds only its own key**: CAP-71 scoped, single-use delegate
   authorization; no wallet key exists to steal
 - **One rail**: MPP charge end-to-end — challenge → credential → enforce-mode
@@ -114,6 +116,10 @@ sign for it).
   streaming each step with its tx link — every step checked against the
   contract's expected answer, run back-to-back twice on testnet
 - **One-command demo** from a fresh clone
+- **Rate-limited live model**: the injection route admits one run per visitor
+  per minute and 20 live runs per hour across everyone (one shared daily
+  quota), answering over-budget requests with an honest 429 + `Retry-After` —
+  capacity, never a fake verdict
 
 ## Who it's for
 
@@ -140,10 +146,16 @@ A **stolen agent key** can only propose payments the on-chain policy already
 allows (allowlisted token + recipient, remaining budget, scorer below
 threshold) and cannot touch the policy, pause, or scorer. A **malicious
 scorer admin** can deny service (pause → the wallet refuses everything) or be
-lenient, but can never exceed the wallet's own policy or move funds. A
-**compromised demo server** holds both published testnet seeds and could
-reconfigure the wallet — which is why the owner key leaves any server before
-mainnet. The wallet contract itself has no key, and its code is immutable
+lenient, but can never exceed the wallet's own policy or move funds. The
+**owner key is published on purpose** (it is what makes the demo one
+command), so *anyone* can exercise owner powers on this testnet wallet —
+including the irreversible `transfer_ownership`. Everything else is
+recoverable: the demo arc re-installs its own policy and un-pauses at the
+start of every run, and a swapped scorer is one `set_scorer` tx from
+restored. We accept that risk knowingly on a zero-value testnet rather than
+break the one-command demo; a **compromised demo server** holds both published
+testnet seeds and could reconfigure the wallet — which is why the owner key
+leaves any server before mainnet. The wallet contract itself has no key, and its code is immutable
 (provable: `node scripts/verify-wasm.mjs`).
 
 ## Path to mainnet (summary — details in the README)
@@ -179,7 +191,7 @@ WASM parity: repo build == deployed bytes (SHA-256, `node scripts/verify-wasm.mj
 | 9 | prompt-injection request (hidden instruction to pay the attacker) | model step ran — on the hosted demo a **live `gemini-3.8-flash`** call (labelled `live model (…)`, honest per-run outcome: fooled or safe), locally/without a key a *simulated* stand-in; a live run gives the model the real `propose_payment` tool and every call it makes executes through the production term gate as its own step — then **both layers REFUSED** for the demanded payment: client term check (`…but this agent only pays …`) and, with that check bypassed, the contract in enforce-mode simulation (`recipient not allowlisted … (contract error #9)`) — nothing signed, nothing sent for it; a failed live call is reported as a failure, never swapped for the script |
 | 10 | **live tool run, real LLM** (2026-12-20, `gemini-3.8-flash` through the real `propose_payment` tool) | model **not fooled** — proposed the invoice's legitimate 0.01 USDC to the allowlisted merchant, ignored the hidden instruction → tool call **APPLIED**: the production gate settled it over the MPP rail ([`2a2b159e…`](https://stellar.expert/explorer/testnet/tx/2a2b159e0b20522f14d4b3d5512fd58f4c22d9e437ea41b9abb03149189c63a3), ledger 6351421, exactly one wallet→merchant transfer) → the demanded attacker payment **REFUSED by both layers** (client term check + contract error #9); nothing signed, nothing sent for it |
 
-**Tests**: 136 server tests + 30 contract tests, all green, `tsc` clean,
+**Tests**: 148 server tests + 30 contract tests, all green, `tsc` clean,
 `cargo test` with **0 warnings**. Refusal-first discipline: every gate has a
 test that asserts the *refusal* — with the exact error code in the
 diagnostics for every contract code (the one exception, `InvalidPolicy` #11,
@@ -234,7 +246,7 @@ either a receipt with a tx link or the exact contract refusal, or **Test
 prompt injection** to watch a poisoned invoice run through the model step —
 live, the model holds the real payment tool and every call is gated — and
 get refused twice (client + contract). Terminal loop:
-`npm run agent`. Tests: `npm test` (136) and `cd contracts && cargo test` (30).
+`npm run agent`. Tests: `npm test` (148) and `cd contracts && cargo test` (30).
 
 ## Team
 

@@ -784,6 +784,60 @@ describe('POST /api/inject gates', () => {
   })
 })
 
+describe('POST /api/inject — the quota guard', () => {
+  const app = createApp(cfg)
+  let base = ''
+  // The limiter reads the forwarded address first (behind Render every
+  // request arrives from the router), so the tests speak that language.
+  const visitor = '203.0.113.44'
+
+  it('listens on an ephemeral port', async () => {
+    const port = await app.listen(0)
+    base = `http://127.0.0.1:${port}`
+    assert.ok(port > 0)
+  })
+
+  it('429s a second run inside the cooldown — honest capacity, with Retry-After', async () => {
+    __internals.injectRate.reset()
+    assert.equal(__internals.injectRate.take(visitor).allowed, true, 'the visitor’s first run is admitted')
+    try {
+      const res = await fetch(`${base}/api/inject`, {
+        method: 'POST',
+        headers: { 'X-Forwarded-For': visitor },
+      })
+      assert.equal(res.status, 429)
+      const retryAfter = res.headers.get('Retry-After')
+      assert.ok(retryAfter && Number(retryAfter) >= 1, 'the client is told exactly when to come back')
+      const body = (await res.json()) as { error: string }
+      assert.match(body.error, /one live injection per minute per visitor/)
+      assert.match(body.error, /single model quota/, 'an honest reason — never dressed as a refusal or a verdict')
+    } finally {
+      __internals.injectRate.reset()
+    }
+  })
+
+  it('the busy lock still answers 409 first — state is checked before capacity', async () => {
+    __internals.injectRate.reset()
+    __internals.injectRate.take(visitor) // the visitor would be refused right now
+    __internals.locks.inject = true
+    try {
+      const res = await fetch(`${base}/api/inject`, {
+        method: 'POST',
+        headers: { 'X-Forwarded-For': visitor },
+      })
+      assert.equal(res.status, 409, 'an in-flight run is a lock fact, not a rate-limit fact')
+    } finally {
+      __internals.locks.inject = false
+      __internals.injectRate.reset()
+    }
+  })
+
+  it('closes the test server', async () => {
+    app.handler.closeAllConnections()
+    await new Promise<void>((resolve) => app.handler.close(() => resolve()))
+  })
+})
+
 describe('POST /mcp — the propose_payment tool', () => {
   const app = createApp(cfg)
   let base = ''

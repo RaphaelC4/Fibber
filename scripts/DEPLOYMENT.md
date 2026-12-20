@@ -204,6 +204,20 @@ The live proof above exposed three real defects; each was fixed with tests
    not give, and the UI headline never claims both gates refused when one
    could not run.
 
+### Quota guard for the live model (2026-12-20)
+
+The live-model route (`POST /api/inject`) is the only endpoint that spends
+the shared daily Gemini quota, and the demo page is public. It now carries
+two in-memory guards (`server/src/rate-limit.ts`): one live run per visitor
+per minute (keyed on the forwarded address — behind Render every request
+arrives from the router, so the socket address alone is useless) and a
+global 20-runs-per-hour cap that never looks at identity, so a rewritten
+`X-Forwarded-For` cannot touch it. Refusals are honest `429`s with
+`Retry-After` and a plain reason — capacity, never dressed as a refusal or
+a model verdict — and the check runs before any network call, so a
+rejected attempt spends no quota. The busy lock still answers `409` first
+(state is not capacity). Server suite **136 → 148**, `tsc` clean.
+
 ### Tool-calling agent (P1) verification (2026-12-18, local + hosted)
 
 Commit `252d301` (CI green): a live injection run is now a real

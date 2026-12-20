@@ -265,7 +265,7 @@ and click **Run full demo**. Or locally: `git clone` → `cd fibber/server` → 
 (published testnet creds, on purpose) → `npm install` → `npm start` → open
 `http://localhost:8787` and click **Run full demo** (whole arc + self-reset;
 single loop: **Run agent payment**; terminal loop: `npm run agent`; admin:
-`npm run admin`). Tests: `npm test` (136) and
+`npm run admin`). Tests: `npm test` (148) and
 `cd contracts && cargo test` (30). Two dependencies: Rust toolchain + Node ≥22.23.
 
 *Original Dec-14 plan said `npm run setup` / `npm run demo` / port 3001 /
@@ -530,9 +530,32 @@ A live injection run becomes a real tool-calling conversation:
    (a failed tool step is not a broken gate); `modelLine` falls back to the
    note.
 
-Tests: 13 new (136 server total), all offline — a mocked provider plus a
+Tests: 13 new (148 server total), all offline — a mocked provider plus a
 gate-shaped executor per scenario: fooled-via-tool, safe-via-tool, tool
 result fed back, text-only reply still parsed, no-tool-call note, malformed
 arguments refused by the gate, 3-turn cap, mid-loop retry, mid-loop failure
 reported beside the attempt, no-executor body, scripted-ignores-executor,
 and the nested lock both ways.
+
+### Amendment — Dec 20: live-model quota guard (rate limiting)
+
+Server-side only again — contracts untouched, `verify-wasm` parity intact.
+`POST /api/inject` is the only route that spends the shared, daily-capped
+model quota, so it is the only route that is metered
+(`server/src/rate-limit.ts`, in-memory, no new dependency):
+
+- **per-visitor cooldown** — one live run per IP per minute, keyed on the
+  first `X-Forwarded-For` entry (behind Render every request arrives from
+  the router, so the socket address alone identifies nobody);
+- **global hourly cap** — 20 live runs per hour across *all* visitors,
+  deliberately identity-blind: a rewritten forwarded header cannot touch
+  it, and it — not the cooldown — is what protects the quota;
+- **honest refusals** — `429` + `Retry-After` with a plain capacity
+  message, never dressed as a refusal or a model verdict; the check runs
+  before any network call, so a rejected attempt spends nothing; the busy
+  lock still answers `409` first (state is not capacity).
+
+Tests: 12 new (148 server total): cooldown admit/refuse/edge, visitor
+isolation, cap refusal across fresh identities, window slide, refusal
+records nothing, reset, shipped defaults, plus two HTTP-level tests (429
+with `Retry-After`; lock precedence over the limiter).

@@ -13,6 +13,7 @@ import { runInjection, warmUpLiveModel } from './inject.js'
 import { PROPOSE_PAYMENT_FUNCTION } from './tools.js'
 import { runFullDemo } from './arc.js'
 import { startKeepAwake, KEEP_AWAKE_INTERVAL_MS } from './keep-awake.js'
+import { createRateLimiter, INJECT_COOLDOWN_MS, INJECT_HOURLY_CAP } from './rate-limit.js'
 import { getPolicy, getWeights, previewVerdict, spentInWindow } from './views.js'
 
 /**
@@ -39,6 +40,11 @@ const RESOURCE_DESCRIPTION = 'Fibber demo resource'
  * on-chain state.
  */
 const locks = { charging: false, arc: false, inject: false }
+
+// The live-injection limiter: one run per visitor per minute plus a global
+// hourly cap, both checked before the scenario spends a drop of quota.
+// Module-level like `locks`, so tests can reset it through `__internals`.
+const injectRate = createRateLimiter()
 
 export interface App {
   cfg: Config
@@ -183,6 +189,15 @@ export function createApp(config?: Config): App {
       if (req.method === 'POST' && path === '/api/inject') {
         if (locks.charging || locks.arc || locks.inject)
           return json(res, 409, { error: 'a payment, the demo arc, or the injection scenario is already in flight' })
+        // Quota guard, second in line: a busy lock is a 409 (state, not
+        // capacity); only an idle server consults the limiter. Refusals are
+        // honest 429s with Retry-After — capacity, never a fake verdict.
+        const rate = injectRate.take(clientIp(req))
+        if (!rate.allowed) {
+          await drainBody(req)
+          res.setHeader('Retry-After', String(rate.retryAfterSec))
+          return json(res, 429, { error: rate.reason })
+        }
         await drainBody(req) // the scenario builds its own request; a stray body is ignored
         locks.inject = true
         try {
@@ -355,6 +370,20 @@ function json(res: http.ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body, (_, value) => (typeof value === 'bigint' ? value.toString() : value)))
 }
 
+/**
+ * The calling visitor, as the rate limiter sees it. Behind Render every
+ * request arrives from the router, so the socket address is useless — the
+ * first entry of `X-Forwarded-For` is the real client. A direct client can
+ * rewrite that header, which is exactly why the *cap* never looks at it:
+ * identity buys per-visitor politeness, the quota guard is identity-blind.
+ */
+function clientIp(req: http.IncomingMessage): string {
+  const forwarded = req.headers['x-forwarded-for']
+  const first = Array.isArray(forwarded) ? forwarded[0] : forwarded
+  const external = first?.split(',')[0]?.trim()
+  return external || req.socket.remoteAddress || 'unknown'
+}
+
 /** Reads and discards whatever body a client sent to a route that ignores it. */
 function drainBody(req: http.IncomingMessage): Promise<void> {
   return new Promise((resolve) => {
@@ -520,7 +549,7 @@ async function proposePayment(
 }
 
 /** Exposed for tests: the in-flight locks the 409 gates read, and the tool. */
-export const __internals = { locks, proposePayment: proposePaymentCore }
+export const __internals = { locks, injectRate, proposePayment: proposePaymentCore }
 
 // Only start a server when executed directly, so tests can import the factory.
 // `pathToFileURL` handles Windows paths (`file:///C:/…`), which a hand-built
@@ -545,4 +574,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (keepAwake) {
     console.log(`[fibber] keep-alive armed: ${keepAwake.target} every ${Math.round(KEEP_AWAKE_INTERVAL_MS / 60000)} min`)
   }
+  console.log(
+    `[fibber] inject rate limit: 1 live run per visitor per ${Math.round(INJECT_COOLDOWN_MS / 60000)} min, ${INJECT_HOURLY_CAP}/hour global`,
+  )
 }
