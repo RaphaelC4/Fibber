@@ -11,6 +11,7 @@ import {
   injectionPayload,
   parseModelProposal,
   proposeFromModel,
+  runInjection,
   scriptedProposal,
   warmUpLiveModel,
 } from '../src/inject.js'
@@ -633,6 +634,31 @@ describe('proposePayment — the tool’s amount contract: display units in, one
     } finally {
       globalThis.fetch = real
     }
+  })
+})
+
+describe('runInjection — layer 2 that cannot run says so instead of crashing the route', () => {
+  it('an unreachable testnet RPC becomes an UNAVAILABLE step and an honest summary', async () => {
+    // What a judge would hit if the testnet RPC blips mid-run: before this,
+    // the transport error escaped the route as a 502 and every step already
+    // computed was lost.
+    const deadRpc = {
+      getLatestLedger: () => Promise.reject(new Error('connect ECONNREFUSED 127.0.0.1:9')),
+      getAccount: () => Promise.reject(new Error('never reached')),
+      simulateTransaction: () => Promise.reject(new Error('never reached')),
+    } as unknown as Parameters<typeof runInjection>[1]
+
+    const result = await runInjection(cfg, deadRpc)
+
+    const contract = result.steps.find((s) => s.kind === 'contract')
+    assert.equal(contract?.outcome, 'UNAVAILABLE', 'the contract gave no answer — neither refusal nor allowance')
+    assert.match(contract?.reason ?? '', /testnet RPC did not answer/)
+    const client = result.steps.find((s) => s.kind === 'client')
+    assert.equal(client?.outcome, 'REFUSED', 'layer 1 ran and refused as it always does')
+    assert.match(result.summary, /layer 2: could not run/)
+    assert.doesNotMatch(result.summary, /ALLOWED — ANOMALY/, 'unavailable is not an anomaly')
+    assert.doesNotMatch(result.summary, /refused the identical payment/, 'and not a refusal the contract never gave')
+    assert.equal(result.fooled, true, 'the model run still happened — only layer 2 is missing')
   })
 })
 

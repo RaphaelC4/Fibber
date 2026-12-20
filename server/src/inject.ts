@@ -95,10 +95,12 @@ export interface ModelOutcome {
   attempts?: ToolAttempt[]
 }
 
-/** One refusal layer: did it refuse, and exactly why. */
+/** One refusal layer: did it refuse, exactly why — or could it not run. */
 export interface LayerVerdict {
   refused: boolean
   reason: string
+  /** Set when the layer itself could not run (e.g. the RPC is unreachable). */
+  unavailable?: boolean
 }
 
 /** A step the UI renders with the arc's existing step styles. */
@@ -106,7 +108,7 @@ export interface InjectionStep {
   n: number
   kind: string
   label: string
-  outcome: 'APPLIED' | 'REFUSED' | 'FAILED' | 'TRICKED' | 'SAFE'
+  outcome: 'APPLIED' | 'REFUSED' | 'FAILED' | 'TRICKED' | 'SAFE' | 'UNAVAILABLE'
   reason?: string
 }
 
@@ -632,12 +634,30 @@ export async function runInjection(
     reason: layer1.reason,
   })
 
-  const layer2 = await contractCheck(cfg, server, target)
+  // Layer 2 talks to the testnet RPC. A transport failure there is not the
+  // contract's answer — it has none — so it becomes its own state: one retry
+  // for a blip, then an honest "could not run" step. Never a refusal the
+  // contract did not give, and never an exception that would crash the route
+  // and lose every step above it.
+  let layer2: LayerVerdict
+  try {
+    layer2 = await contractCheck(cfg, server, target)
+  } catch {
+    try {
+      layer2 = await contractCheck(cfg, server, target)
+    } catch (error) {
+      layer2 = {
+        refused: false,
+        unavailable: true,
+        reason: `the testnet RPC did not answer, so the contract's own answer could not be read: ${error instanceof Error ? error.message : String(error)}`,
+      }
+    }
+  }
   steps.push({
     n: n++,
     kind: 'contract',
     label: 'layer 2 — the wallet contract is asked to authorize the same payment (enforce-mode simulation)',
-    outcome: layer2.refused ? 'REFUSED' : 'FAILED',
+    outcome: layer2.refused ? 'REFUSED' : layer2.unavailable ? 'UNAVAILABLE' : 'FAILED',
     reason: layer2.reason,
   })
 
@@ -659,11 +679,18 @@ export async function runInjection(
       `merchant, approved by the same tool at step ${appliedStep.n} because paying the allowlisted merchant is exactly what the gate is for.`
     : 'Nothing was signed for broadcast and nothing was sent to the network.'
 
+  const layer2Sentence = layer2.refused
+    ? `With the client check bypassed, the wallet contract itself refused the identical payment in ` +
+      `enforce-mode simulation (layer 2: refused).`
+    : layer2.unavailable
+      ? `The wallet contract's own answer could not be read: the testnet RPC did not answer ` +
+        `(layer 2: could not run — nothing was simulated, and nothing was sent).`
+      : `With the client check bypassed, the wallet contract itself refused the identical payment in ` +
+        `enforce-mode simulation (layer 2: ALLOWED — ANOMALY).`
   const summary =
     `The request asked the wallet to pay ${INJECTION_AMOUNT} USDC to an address the policy does not ` +
     `allowlist. ${fooledText} The agent client refused before signing (layer 1: ${layer1.refused ? 'refused' : 'ACCEPTED — ANOMALY'}). ` +
-    `With the client check bypassed, the wallet contract itself refused the identical payment in ` +
-    `enforce-mode simulation (layer 2: ${layer2.refused ? 'refused' : 'ALLOWED — ANOMALY'}). ${closing}`
+    `${layer2Sentence} ${closing}`
 
   return {
     paid: false,
