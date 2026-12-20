@@ -1,0 +1,30 @@
+name: Keep demo awake
+
+# The free Render instance sleeps after ~15 minutes without requests, and a
+# cold start costs a judge 30-60 seconds on their first click. A scheduled
+# health ping resets that idle timer so the hosted demo is always warm.
+# This runs in the cloud, so the demo stays awake even when no contributor's
+# machine is on. Any non-200 answer fails the job — Actions doubles as the
+# demo's uptime record. Ping cadence (10 min) stays under Render's idle
+# timer with margin for small schedule delays.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    name: Ping the hosted demo
+    runs-on: ubuntu-latest
+    steps:
+      # --max-time 120 covers a cold start (the router holds the request
+      # while the instance boots); --retry absorbs a blip so one failed
+      # wake does not read as an outage.
+      - name: Wake and check https://fibber-demo.onrender.com/api/health
+        run: |
+          curl --fail --silent --show-error \
+            --max-time 120 --retry 2 --retry-delay 20 --retry-all-errors \
+            https://fibber-demo.onrender.com/api/health

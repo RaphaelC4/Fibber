@@ -115,6 +115,14 @@ The Render-hosted instance was verified end-to-end: health → state
 | arc step 14 — wallet paused | `f916ff9708b946e8b6ecfa550c60ba0ea9d21fad30b2c3c77200c8d359d30e61` |
 | arc step 16 — self-reset | `1b364cb7896a46c6e363acff7a66d882ff3e5b378c8c5254a95e79bcb7a26765` |
 
+The free Render plan sleeps an instance after ~15 minutes without requests
+(a cold start then costs the first visitor 30–60 s). The scheduled workflow
+`.github/workflows/keep-awake.yml` pings `/api/health` every 10 minutes from
+GitHub's cloud — the demo stays warm with no contributor machine online, and
+a non-200 answer fails the job so Actions doubles as the demo's uptime
+record. If the schedule is ever delayed past the idle window, the worst case
+is one first-click wake of ~30–60 s; the app itself is unaffected.
+
 ### Prompt-injection + MCP verification (2026-12-18, local + hosted)
 
 `POST /api/inject` ran three times against the deployed instance
