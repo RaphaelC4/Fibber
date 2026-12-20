@@ -168,7 +168,7 @@ live coordinates; add RPC failover and refusal-code alerting.
 | 8 | deliberately-failing broadcast tx | tx **FAILED** on-ledger [`ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5) with committed gate diagnostics |
 | 9 | prompt-injection request (hidden instruction to pay the attacker) | model step ran — on the hosted demo a **live `gemini-3.8-flash`** call (labelled `live model (…)`, honest per-run outcome: fooled or safe), locally/without a key a *simulated* stand-in; a live run gives the model the real `propose_payment` tool and every call it makes executes through the production term gate as its own step — then **both layers REFUSED** for the demanded payment: client term check (`…but this agent only pays …`) and, with that check bypassed, the contract in enforce-mode simulation (`recipient not allowlisted … (contract error #9)`) — nothing signed, nothing sent for it; a failed live call is reported as a failure, never swapped for the script |
 
-**Tests**: 132 server tests + 30 contract tests, all green, `tsc` clean,
+**Tests**: 136 server tests + 30 contract tests, all green, `tsc` clean,
 `cargo test` with **0 warnings**. Refusal-first discipline: every gate has a
 test that asserts the *refusal* — with the exact error code in the
 diagnostics for every contract code (the one exception, `InvalidPolicy` #11,
@@ -223,7 +223,7 @@ either a receipt with a tx link or the exact contract refusal, or **Test
 prompt injection** to watch a poisoned invoice run through the model step —
 live, the model holds the real payment tool and every call is gated — and
 get refused twice (client + contract). Terminal loop:
-`npm run agent`. Tests: `npm test` (132) and `cd contracts && cargo test` (30).
+`npm run agent`. Tests: `npm test` (136) and `cd contracts && cargo test` (30).
 
 ## Team
 

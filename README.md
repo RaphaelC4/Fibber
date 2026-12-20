@@ -33,7 +33,7 @@ everywhere: an error is a refusal, never a pass.
 | ---- | --- |
 | run it | `git clone https://github.com/RaphaelC4/Fibber fibber && cd fibber/server && cp .env.testnet .env && npm install && npm start` |
 | watch it | [~2-min demo video](https://youtu.be/9Br0Lyc4_C0) — policy → allowed payment → refusals with exact reasons → self-reset |
-| tests | `npm test` → **132/132** · `cd contracts && cargo test` → **30/30** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo (needs the [Stellar CLI](https://developers.stellar.org/docs/tools/stellar-cli/install-cli)) |
+| tests | `npm test` → **136/136** · `cd contracts && cargo test` → **30/30** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo (needs the [Stellar CLI](https://developers.stellar.org/docs/tools/stellar-cli/install-cli)) |
 | contracts (testnet) | wallet `CAI43NYELRN2HZO7PVEBIJDEQ2NYBNVPVWENMDT2XKX7GUXVXZ565HZJ` · scorer `CAQDU6NRFEWHXDBL6QUE3UAMV4UQCL2LZT6DFYVEQ622L27QCT5ZSVQW` · test USDC `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
 | example txs | [payment settled `374232c1…`](https://stellar.expert/explorer/testnet/tx/374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc) · [gate failure committed on-ledger `ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5) · every other hash in [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md) |
 
@@ -399,7 +399,7 @@ mistakable for "paid".
 - **a minimal MCP endpoint**: `POST /mcp` (streamable-HTTP, `initialize` /
   `tools/list` / `tools/call propose_payment`) runs the same agent client as
   `POST /api/charge` — same exposure, same refusals, no extra auth
-- **132 server tests** (refusal-first: every gate has a test that proves
+- **136 server tests** (refusal-first: every gate has a test that proves
   *refusal*, not just acceptance) + **30 contract tests** — all green
 - the diagnostics mapper (tests use a real captured veto payload)
 
@@ -447,7 +447,7 @@ committed during the window, and `git log` proves it.
 ## Tests
 
 ```sh
-cd server && npm test && npm run typecheck   # 132/132, tsc clean
+cd server && npm test && npm run typecheck   # 136/136, tsc clean
 cd contracts && cargo test                  # 30/30
 node scripts/verify-wasm.mjs                # deployed wasm == fresh build == repo
 ```

@@ -116,12 +116,24 @@ The Render-hosted instance was verified end-to-end: health → state
 | arc step 16 — self-reset | `1b364cb7896a46c6e363acff7a66d882ff3e5b378c8c5254a95e79bcb7a26765` |
 
 The free Render plan sleeps an instance after ~15 minutes without requests
-(a cold start then costs the first visitor 30–60 s). The scheduled workflow
-`.github/workflows/keep-awake.yml` pings `/api/health` every 10 minutes from
-GitHub's cloud — the demo stays warm with no contributor machine online, and
-a non-200 answer fails the job so Actions doubles as the demo's uptime
-record. If the schedule is ever delayed past the idle window, the worst case
-is one first-click wake of ~30–60 s; the app itself is unaffected.
+(a cold start then costs the first visitor 30–60 s). Two layers prevent it,
+both running in the cloud with no contributor machine online:
+
+1. **Self-ping (primary)** — on Render the server sets a timer against its
+   own `RENDER_EXTERNAL_URL` (Render provides it automatically) and pings
+   `/api/health` every 10 minutes. The request passes through Render's
+   router, which is where the idle timer is watched, so the instance never
+   sleeps while the process is alive. Armed only when the variable exists —
+   local dev and the test suite ping nothing (`server/src/keep-awake.ts`,
+   4 offline tests).
+2. **GitHub Actions ping (backup)** — `.github/workflows/keep-awake.yml`
+   hits the same endpoint every 10 minutes. GitHub's cron is best-effort
+   (it has been observed skipping ticks entirely), so this is a second
+   layer, not the load-bearing one; a non-200 answer fails the job, which
+   doubles as an uptime record.
+
+Residual worst case (both layers miss): one first-click wake of ~30–60 s.
+The app itself is unaffected either way.
 
 ### Prompt-injection + MCP verification (2026-12-18, local + hosted)
 

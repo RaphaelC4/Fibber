@@ -12,6 +12,7 @@ import { chargeResource, assertTerms, AgentRefusal } from './agent.js'
 import { runInjection, warmUpLiveModel } from './inject.js'
 import { PROPOSE_PAYMENT_FUNCTION } from './tools.js'
 import { runFullDemo } from './arc.js'
+import { startKeepAwake, KEEP_AWAKE_INTERVAL_MS } from './keep-awake.js'
 import { getPolicy, getWeights, previewVerdict, spentInWindow } from './views.js'
 
 /**
@@ -536,4 +537,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   void warmUpLiveModel().then((line) => {
     if (line) console.log(`[fibber] ${line}`)
   })
+  // Keep the hosted instance awake: on Render, `RENDER_EXTERNAL_URL` names
+  // this service's own public URL, and a self-ping through the router resets
+  // the free plan's idle timer — the next judge never eats a 30–60 s cold
+  // start. Absent locally, so dev machines and the test suite ping nothing.
+  const keepAwake = startKeepAwake(process.env.RENDER_EXTERNAL_URL)
+  if (keepAwake) {
+    console.log(`[fibber] keep-alive armed: ${keepAwake.target} every ${Math.round(KEEP_AWAKE_INTERVAL_MS / 60000)} min`)
+  }
 }
