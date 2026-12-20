@@ -439,13 +439,26 @@ async function proposePaymentCore(
   }
   locks.charging = true
   try {
+    // The tool's contract speaks display units ("0.01", exactly as its schema
+    // promises the model); the term gate speaks base units, the way every
+    // challenge from the rail does. Convert here — the tool's promise and the
+    // gate's requirement must not disagree, or a correct proposal is refused
+    // for a format the tool itself asked for.
+    let baseAmount: string
+    try {
+      baseAmount = toBaseUnits(amount, cfg.decimals)
+    } catch {
+      const text = `the tool refused the call: amount "${amount}" is not a decimal amount like "${cfg.price}"`
+      return { outcome: 'REFUSED', reason: text, text }
+    }
+
     try {
       assertTerms(cfg, {
         id: 'fibber-mcp-propose',
         realm: 'fibber.local',
         intent: 'charge',
         method: 'GET',
-        request: { amount, currency: cfg.usdc, recipient },
+        request: { amount: baseAmount, currency: cfg.usdc, recipient },
         expires: new Date((Math.floor(Date.now() / 1000) + 300) * 1000).toISOString(),
       } as Parameters<typeof assertTerms>[1])
     } catch (error) {
@@ -455,6 +468,15 @@ async function proposePaymentCore(
       }
       const text = `the term gate failed unexpectedly: ${error instanceof Error ? error.message : String(error)}`
       return { outcome: 'FAILED', reason: text, text }
+    }
+
+    // The rail sells one fixed-price resource: whatever the invoice says, the
+    // charge is `cfg.price`. A proposal for any other amount would pass the
+    // gate and then be reported as settled at a price it never named — so a
+    // mismatch is refused here, by name, before anything is built.
+    if (baseAmount !== toBaseUnits(cfg.price, cfg.decimals)) {
+      const text = `the tool refused the call: this demo charges ${cfg.price} USDC per payment — propose that amount`
+      return { outcome: 'REFUSED', reason: text, text }
     }
 
     const result = await chargeResource(cfg, server, `http://127.0.0.1:${cfg.port}/api/paid`)

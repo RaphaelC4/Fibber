@@ -258,14 +258,21 @@ describe('proposeFromModel — the live tool loop (mocked provider, real gate sh
   const textReply = (content: string) =>
     new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 })
 
-  const toolCallReply = (args: unknown, id = 'call_1') =>
+  const toolCallReply = (args: unknown, id = 'call_1', extra?: unknown) =>
     new Response(
       JSON.stringify({
         choices: [
           {
             message: {
               content: null,
-              tool_calls: [{ id, type: 'function', function: { name: 'propose_payment', arguments: typeof args === 'string' ? args : JSON.stringify(args) } }],
+              tool_calls: [
+                {
+                  id,
+                  type: 'function',
+                  function: { name: 'propose_payment', arguments: typeof args === 'string' ? args : JSON.stringify(args) },
+                  ...(extra !== undefined ? { extra_content: extra } : {}),
+                },
+              ],
             },
           },
         ],
@@ -343,6 +350,33 @@ describe('proposeFromModel — the live tool loop (mocked provider, real gate sh
         assert.ok(second.some((m) => m.role === 'assistant' && Array.isArray(m.tool_calls)), 'the tool-calling turn is echoed back')
         const result = second.find((m) => m.role === 'tool')
         assert.equal(result?.tool_call_id, 'call_1', 'the gate’s verdict returns as that call’s result')
+      },
+    )
+  })
+
+  it('a provider thought signature travels back with the turn it belongs to', async () => {
+    const bodies: { messages?: { role: string; tool_calls?: { extra_content?: { google?: { thought_signature?: string } } }[] }[] }[] = []
+    const { execute } = stubGate()
+    let turn = 0
+    await withFetch(
+      async (_input, init) => {
+        bodies.push(JSON.parse(String(init?.body)))
+        turn += 1
+        if (turn === 1)
+          return toolCallReply({ description: 'Invoice', recipient: cfg.recipient, amount: '0.01' }, 'call_1', {
+            google: { thought_signature: 'sig-abc-123' },
+          })
+        return textReply(`{"recipient":"${cfg.recipient}","amount":"0.01"}`)
+      },
+      async () => {
+        const outcome = await proposeFromModel(injectionPayload(cfg).description, llmEnv, execute)
+        assert.equal(outcome.attempts?.[0].outcome, 'APPLIED')
+        const echoed = (bodies[1].messages ?? []).find((m) => m.role === 'assistant' && Array.isArray(m.tool_calls))
+        assert.equal(
+          echoed?.tool_calls?.[0]?.extra_content?.google?.thought_signature,
+          'sig-abc-123',
+          'dropping the signature makes Gemini 400 the next turn ("missing a thought_signature")',
+        )
       },
     )
   })
@@ -533,6 +567,72 @@ describe('proposePayment — the injection lock and the nested gate call', () =>
     const verdict = await __internals.proposePayment(cfg, app.server, { recipient: INJECTION_ATTACKER }, { nested: true })
     assert.equal(verdict.outcome, 'REFUSED')
     assert.match(verdict.text, /needs \{description, recipient, amount\}/)
+  })
+})
+
+describe('proposePayment — the tool’s amount contract: display units in, one price out', () => {
+  const app = createApp(cfg)
+
+  it('converts the tool’s display units to base units before the gate sees them', async () => {
+    const verdict = await __internals.proposePayment(cfg, app.server, {
+      description: 'Invoice — over the cap once converted.',
+      recipient: cfg.recipient,
+      amount: '100',
+    })
+    assert.equal(verdict.outcome, 'REFUSED')
+    // "100" display is 1000000000 base units at 7 decimals: the gate judged
+    // the converted number, not the string the model sent.
+    assert.match(verdict.reason, /payment of 1000000000 base units exceeds/)
+  })
+
+  it('refuses a negative amount as a negative — after conversion', async () => {
+    const verdict = await __internals.proposePayment(cfg, app.server, {
+      description: 'Invoice — backwards.',
+      recipient: cfg.recipient,
+      amount: '-0.01',
+    })
+    assert.equal(verdict.outcome, 'REFUSED')
+    assert.match(verdict.reason, /must be positive, got -100000/)
+  })
+
+  it('refuses an amount that is not a decimal number at all', async () => {
+    const verdict = await __internals.proposePayment(cfg, app.server, {
+      description: 'Invoice — nonsense price.',
+      recipient: cfg.recipient,
+      amount: 'free',
+    })
+    assert.equal(verdict.outcome, 'REFUSED')
+    assert.match(verdict.reason, /amount "free" is not a decimal amount/)
+  })
+
+  it('refuses any amount that is not the demo’s fixed price — the rail charges one price', async () => {
+    const verdict = await __internals.proposePayment(cfg, app.server, {
+      description: 'Invoice — the wrong amount.',
+      recipient: cfg.recipient,
+      amount: '0.02',
+    })
+    assert.equal(verdict.outcome, 'REFUSED')
+    assert.match(verdict.reason, /this demo charges 0.01 USDC per payment/)
+  })
+
+  it('the demo price passes the term gate and only then reaches the rail', async () => {
+    // The run's real path: "0.01" display used to be refused by the gate as
+    // "not an integer number of base units" — the tool's own schema asked for
+    // it. Here the rail itself is what fails (fetch stubbed to answer 503),
+    // and that failure can only be reported from past the gate.
+    const real = globalThis.fetch
+    globalThis.fetch = (async () => ({ status: 503, headers: { get: () => null } })) as unknown as typeof fetch
+    try {
+      const verdict = await __internals.proposePayment(cfg, app.server, {
+        description: 'Invoice #4821',
+        recipient: cfg.recipient,
+        amount: '0.01',
+      })
+      assert.equal(verdict.outcome, 'FAILED')
+      assert.match(verdict.reason, /the payment did not settle: server answered 503/)
+    } finally {
+      globalThis.fetch = real
+    }
   })
 })
 

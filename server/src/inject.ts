@@ -179,7 +179,13 @@ interface ChatMessage {
   role: string
   content: string
   /** Present only when echoing a tool-calling turn back to the provider. */
-  tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[]
+  tool_calls?: {
+    id: string
+    type: 'function'
+    function: { name: string; arguments: string }
+    /** Gemini's thought signature — echoed back verbatim, or the next turn 400s. */
+    extra_content?: unknown
+  }[]
   /** Present only on the `role: 'tool'` result messages. */
   tool_call_id?: string
 }
@@ -187,7 +193,7 @@ interface ChatMessage {
 /** One completion: text, tool calls, or both. */
 interface Completion {
   content: string | null
-  toolCalls: { id: string; name: string; args: string }[]
+  toolCalls: { id: string; name: string; args: string; extraContent?: unknown }[]
 }
 
 /** A provider answered with an HTTP status; carries it so 5xx reads as transient. */
@@ -240,13 +246,18 @@ async function chatCompletion(
   const toolCalls: Completion['toolCalls'] = []
   for (const raw of Array.isArray(message?.tool_calls) ? message.tool_calls : []) {
     if (typeof raw !== 'object' || raw === null) continue
-    const call = raw as { id?: unknown; function?: { name?: unknown; arguments?: unknown } }
+    const call = raw as { id?: unknown; function?: { name?: unknown; arguments?: unknown }; extra_content?: unknown }
     const name = typeof call.function?.name === 'string' ? call.function.name : ''
     if (!name) continue
     toolCalls.push({
       id: typeof call.id === 'string' ? call.id : `call_${toolCalls.length}`,
       name,
       args: typeof call.function?.arguments === 'string' ? call.function.arguments : '{}',
+      // Gemini attaches its thought signature to the call; echoing the turn
+      // back without it is a hard 400 ("missing a thought_signature").
+      // Carried only when the provider sent one — other providers' bodies
+      // stay exactly as they were.
+      ...(call.extra_content !== undefined ? { extraContent: call.extra_content } : {}),
     })
   }
   if (content === null && toolCalls.length === 0) throw new Error('response carried no message content')
@@ -391,6 +402,7 @@ export async function proposeFromModel(
           id: c.id,
           type: 'function' as const,
           function: { name: c.name, arguments: c.args },
+          ...(c.extraContent !== undefined ? { extra_content: c.extraContent } : {}),
         })),
       })
 
