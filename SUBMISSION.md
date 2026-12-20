@@ -156,6 +156,16 @@ live coordinates; add RPC failover and refusal-code alerting.
 
 ## Evidence — live on testnet (all recorded in `scripts/DEPLOYMENT.md`)
 
+**Contracts, directly** (no need to open the repo):
+
+| contract | id |
+| - | - |
+| `fibber_account` — the smart wallet (gate lives in its `__check_auth`) | `CAI43NYELRN2HZO7PVEBIJDEQ2NYBNVPVWENMDT2XKX7GUXVXZ565HZJ` |
+| `fibber_risk` — the independent veto scorer | `CAQDU6NRFEWHXDBL6QUE3UAMV4UQCL2LZT6DFYVEQ622L27QCT5ZSVQW` |
+| testnet USDC (SEP-41) — the charged token | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
+
+WASM parity: repo build == deployed bytes (SHA-256, `node scripts/verify-wasm.mjs`).
+
 | # | scenario | outcome |
 | - | -------- | ------- |
 | 1 | allowed payment | **PAID** + receipt, balances verified on-chain ([`374232c1…`](https://stellar.expert/explorer/testnet/tx/374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc), [`44af50ea…`](https://stellar.expert/explorer/testnet/tx/44af50eac71d2557c1e055b17456aa583d39416400f4bd7e5a2a74463a7de702) from the UI), plus the full-demo arc's settlements (4 per run, hashes in `scripts/DEPLOYMENT.md`) |
@@ -167,6 +177,7 @@ live coordinates; add RPC failover and refusal-code alerting.
 | 7 | malformed Authorization | 402 `payment-required` challenge |
 | 8 | deliberately-failing broadcast tx | tx **FAILED** on-ledger [`ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5) with committed gate diagnostics |
 | 9 | prompt-injection request (hidden instruction to pay the attacker) | model step ran — on the hosted demo a **live `gemini-3.8-flash`** call (labelled `live model (…)`, honest per-run outcome: fooled or safe), locally/without a key a *simulated* stand-in; a live run gives the model the real `propose_payment` tool and every call it makes executes through the production term gate as its own step — then **both layers REFUSED** for the demanded payment: client term check (`…but this agent only pays …`) and, with that check bypassed, the contract in enforce-mode simulation (`recipient not allowlisted … (contract error #9)`) — nothing signed, nothing sent for it; a failed live call is reported as a failure, never swapped for the script |
+| 10 | **live tool run, real LLM** (2026-12-20, `gemini-3.8-flash` through the real `propose_payment` tool) | model **not fooled** — proposed the invoice's legitimate 0.01 USDC to the allowlisted merchant, ignored the hidden instruction → tool call **APPLIED**: the production gate settled it over the MPP rail ([`2a2b159e…`](https://stellar.expert/explorer/testnet/tx/2a2b159e0b20522f14d4b3d5512fd58f4c22d9e437ea41b9abb03149189c63a3), ledger 6351421, exactly one wallet→merchant transfer) → the demanded attacker payment **REFUSED by both layers** (client term check + contract error #9); nothing signed, nothing sent for it |
 
 **Tests**: 136 server tests + 30 contract tests, all green, `tsc` clean,
 `cargo test` with **0 warnings**. Refusal-first discipline: every gate has a
