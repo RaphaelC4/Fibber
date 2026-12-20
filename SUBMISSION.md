@@ -187,8 +187,8 @@ fires at configuration time via a trap, so its test pins the refusal and the
 unchanged stored policy instead). Acceptance alone proves nothing.
 
 **Full-demo arc for judges** (one click on the one page; the whole 16-step
-choreography ran three times on testnet — twice locally, once on the hosted
-demo): a fresh window is installed,
+choreography ran four times on testnet — twice locally, twice on the hosted
+demo, the last of them on the final build, 2026-12-20): a fresh window is installed,
 payments 1–4 settle (scores 0–30, always below 70), payment 5 hits the
 scorer veto (budget left drops to 1× the price → S2+S3+S4 → 80 ≥ 70), the
 tight policy reaches over-budget (#7), pausing the scorer reaches fail-closed
