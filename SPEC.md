@@ -265,7 +265,7 @@ and click **Run full demo**. Or locally: `git clone` → `cd fibber/server` → 
 (published testnet creds, on purpose) → `npm install` → `npm start` → open
 `http://localhost:8787` and click **Run full demo** (whole arc + self-reset;
 single loop: **Run agent payment**; terminal loop: `npm run agent`; admin:
-`npm run admin`). Tests: `npm test` (125) and
+`npm run admin`). Tests: `npm test` (132) and
 `cd contracts && cargo test` (30). Two dependencies: Rust toolchain + Node ≥22.23.
 
 *Original Dec-14 plan said `npm run setup` / `npm run demo` / port 3001 /
@@ -530,7 +530,7 @@ A live injection run becomes a real tool-calling conversation:
    (a failed tool step is not a broken gate); `modelLine` falls back to the
    note.
 
-Tests: 13 new (125 server total), all offline — a mocked provider plus a
+Tests: 13 new (132 server total), all offline — a mocked provider plus a
 gate-shaped executor per scenario: fooled-via-tool, safe-via-tool, tool
 result fed back, text-only reply still parsed, no-tool-call note, malformed
 arguments refused by the gate, 3-turn cap, mid-loop retry, mid-loop failure

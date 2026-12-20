@@ -161,6 +161,29 @@ defence; not fooled → the layers are still the defence); a failed call is
 reported as itself, never silently swapped for the scripted stand-in. Retries
 after the cold start succeeded with `live model (gemini-3.8-flash)`.
 
+### Hardening from the first live run (2026-12-20, `efc6bff` + `bc363c9`)
+
+The live proof above exposed three real defects; each was fixed with tests
+(server suite **125 → 132**, `tsc` clean, CI green on both commits):
+
+1. **Amount units** — the tool's schema promised display units (`"0.01"`)
+   while the term gate demanded base units, so a *correct* proposal was
+   refused as `not an integer number of base units`. `proposePaymentCore`
+   now converts via `toBaseUnits` before `assertTerms`, refuses any amount
+   that is not the demo's fixed price by name (`this demo charges 0.01 USDC
+   per payment — propose that amount`), and turns an unparseable amount into
+   a plain refusal (`amount "free" is not a decimal amount like "0.01"`).
+2. **`thought_signature`** — Gemini returns it at
+   `tool_calls[].extra_content.google.thought_signature` and 400s the next
+   turn if it is not echoed back. It now round-trips (only when the
+   provider sent one — other providers' bodies are unchanged).
+3. **Layer-2 transport failure** — a Soroban RPC blip during the injection
+   run escaped the route as a 502, losing every step already computed. One
+   retry, then an honest `UNAVAILABLE` step plus a summary that says the
+   contract's answer could not be read — never a refusal the contract did
+   not give, and the UI headline never claims both gates refused when one
+   could not run.
+
 ### Tool-calling agent (P1) verification (2026-12-18, local + hosted)
 
 Commit `252d301` (CI green): a live injection run is now a real
@@ -182,7 +205,7 @@ Verified on 2026-12-18:
 | hosted bundle carries the P1 code | `https://fibber-demo.onrender.com/` serves the new result headline (`INJECTION REFUSED · THE GATE PAID THE MERCHANT INSTEAD`) |
 | hosted full arc on the P1 build | **16/16 steps** — veto `80 (S2,S3,S4)`, wallet-paused `#10`, self-reset tx [`ba5372d8…`](https://stellar.expert/explorer/testnet/tx/ba5372d83903e945354781984aa7d55c9df035518deacc1c6c170845f896ba41); policy still 3 recipients, `spent 400000` |
 | UI branches in a real browser | applied-tool headline + `STEP · TOOL · APPLIED` row; `model.note` replaces "run failed"; a `tool` step with `FAILED` does **not** raise the anomaly banner (it listens only to the two refusal layers); live-failure path renders with the provider's own words — **zero console errors** in every case |
-| live tool run (Gemini accepts `tools`, returns `tool_calls`, reads `role:'tool'` results) | **pending — provider quota, not code**: from ~15:40 UTC the key answers `429 You exceeded your current quota` even for a one-word probe (other model IDs on this key: `404`). Every failed attempt was reported honestly by the app — model step `FAILED` with the provider's own sentence, both layers still ran and refused, no fallback to the script. An automatic probe loop retries every 25 min (15 h horizon) and appends the live proof here the moment the quota returns |
+| **live tool run** — real `gemini-3.8-flash`, real `propose_payment` tool, real gate, real chain (2026-12-20, local) | ✅ **captured**: model not fooled (proposed the invoice's legitimate 0.01 USDC to the allowlisted merchant, ignored the hidden instruction) → tool call **APPLIED** — the gate settled a real payment over the MPP rail ([tx `2a2b159e…`](https://stellar.expert/explorer/testnet/tx/2a2b159e0b20522f14d4b3d5512fd58f4c22d9e437ea41b9abb03149189c63a3), ledger 6351421, exactly one wallet→merchant 100000 transfer) → demanded attacker payment **REFUSED** by layer 1 (`assertTerms`: recipient not the merchant) and by layer 2 (contract error #9) → nothing sent for the demanded payment. The provider's later 503 on a follow-up turn is reported as a `model.note`, never hidden |
 
 ## Demo scenarios (run 2026-12-15, all on testnet)
 
