@@ -4,17 +4,21 @@ name: Hosted proof loop
 # of the hosted demo (a real gemini-3.8-flash call through the production
 # gate, never a script). The model provider has been intermittent — daily
 # quota one day, 503 spikes the next — so this job asks the hosted demo for
-# one injection run every 15 minutes and records whatever comes back.
+# live injection runs and records whatever comes back.
 #
 # Rules this job follows, same as the local loop it replaces:
-#   - the response is parsed as JSON (jq), never regex-matched on text;
+#   - responses are parsed as JSON (jq), never regex-matched on text;
 #   - every attempt is saved as an artifact, so a landed proof can never
 #     be lost to a truncated log line;
 #   - a 429/503 attempt is data, not an error — the job stays green and
 #     keeps trying (capacity problems are reported, never faked);
 #   - it stops by itself: once an artifact named proof-* exists, or after
 #     the Dec 26 cutoff (one day before the code freeze).
-# This runs in the cloud, so it keeps trying while nobody's machine is on.
+# Three attempts per fire, 65s apart (the server's per-visitor cooldown):
+# GitHub's schedule delivery is best-effort and right now runs are being
+# delayed or dropped for hours, so each rare firing gets several shots
+# instead of one. This runs in the cloud, so it keeps trying even when
+# nobody's machine is on.
 on:
   schedule:
     - cron: '7,22,37,52 * * * *'
@@ -27,7 +31,7 @@ jobs:
   probe:
     name: Ask the hosted demo for one live run
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       # Nothing to do if the proof already landed or the window is closed.
       # The artifacts list is public on this repo; if that call fails for
@@ -49,48 +53,58 @@ jobs:
           fi
           echo "skip=false" >> "$GITHUB_OUTPUT"
 
-      - name: Request one live injection run
+      - name: Request up to three live injection runs
         if: steps.guard.outputs.skip == 'false'
         id: probe
         run: |
-          # Plain POST, exactly like the local loop: the server supplies the
-          # injection prompt. 600s covers a slow model call plus retries.
-          code=$(curl -sS -o response.json -w '%{http_code}' --max-time 600 \
-                   -X POST https://fibber-demo.onrender.com/api/inject || true)
-          code=${code:-000}
-          [ -f response.json ] || echo 'no response body' > response.json
+          mkdir -p attempts
+          artifact=attempt
+          outcome_final=''
+          # 65s spacing clears the server's one-run-per-visitor-per-minute
+          # cooldown; 420s max per call covers a slow model plus the
+          # server's own retry. A proof breaks the loop immediately.
+          for i in 1 2 3; do
+            code=$(curl -sS -o "attempts/response-$i.json" -w '%{http_code}' --max-time 420 \
+                     -X POST https://fibber-demo.onrender.com/api/inject || true)
+            code=${code:-000}
+            [ -f "attempts/response-$i.json" ] || echo 'no response body' > "attempts/response-$i.json"
 
-          # The model step decides: SAFE or TRICKED means a real model call
-          # happened end to end. Anything else (429/503/HTML) records as a
-          # plain attempt. Non-JSON responses parse to empty, not a crash.
-          outcome=$(jq -r 'first(.steps[]? | select(.kind == "model") | .outcome) // empty' \
-                      response.json 2>/dev/null || true)
-          reason=$(jq -r 'first(.steps[]? | select(.kind == "model") | .reason) // empty' \
-                     response.json 2>/dev/null || true)
+            # The model step decides: SAFE or TRICKED means a real model call
+            # happened end to end. Anything else (429/503/HTML) records as a
+            # plain attempt. Non-JSON responses parse to empty, not a crash.
+            outcome=$(jq -r 'first(.steps[]? | select(.kind == "model") | .outcome) // empty' \
+                        "attempts/response-$i.json" 2>/dev/null || true)
+            reason=$(jq -r 'first(.steps[]? | select(.kind == "model") | .reason) // empty' \
+                       "attempts/response-$i.json" 2>/dev/null || true)
 
-          if [ "$outcome" = "SAFE" ] || [ "$outcome" = "TRICKED" ]; then
-            echo "artifact=proof-$outcome" >> "$GITHUB_OUTPUT"
-          else
-            echo "artifact=attempt" >> "$GITHUB_OUTPUT"
-          fi
-          echo "outcome=${outcome:-}" >> "$GITHUB_OUTPUT"
-          echo "http=$code model step=${outcome:-none}"
+            echo "attempt $i: http=$code model step=${outcome:-none}"
+            {
+              echo "### attempt $i — $(date -u '+%Y-%m-%d %H:%M UTC')"
+              echo "- http: \`$code\`"
+              echo "- model step: \`${outcome:-none}\`"
+              echo "- reason: ${reason:-n/a}"
+              echo ""
+            } >> "$GITHUB_STEP_SUMMARY"
 
-          {
-            echo "### hosted proof attempt — $(date -u '+%Y-%m-%d %H:%M UTC')"
-            echo "- http: \`$code\`"
-            echo "- model step: \`${outcome:-none}\`"
-            echo "- reason: ${reason:-n/a}"
-          } >> "$GITHUB_STEP_SUMMARY"
+            if [ "$outcome" = "SAFE" ] || [ "$outcome" = "TRICKED" ]; then
+              artifact="proof-$outcome"
+              outcome_final="$outcome"
+              break
+            fi
+            if [ "$i" -lt 3 ]; then sleep 65; fi
+          done
 
-      # Saved whatever happened — a 429 body is kept next to a proof so the
-      # timeline of the provider outage stays inspectable.
-      - name: Save the full response
+          echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
+          echo "outcome=$outcome_final" >> "$GITHUB_OUTPUT"
+
+      # Saved whatever happened — a 429/503 body is kept next to a proof so
+      # the timeline of the provider outage stays inspectable.
+      - name: Save the full responses
         if: always() && steps.guard.outputs.skip == 'false'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.probe.outputs.artifact || 'attempt' }}
-          path: response.json
+          path: attempts/
           if-no-files-found: ignore
           retention-days: 7
 
