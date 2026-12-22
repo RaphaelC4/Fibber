@@ -1,0 +1,99 @@
+name: Hosted proof loop
+
+# The evidence table in scripts/DEPLOYMENT.md wants ONE full live-model run
+# of the hosted demo (a real gemini-3.8-flash call through the production
+# gate, never a script). The model provider has been intermittent — daily
+# quota one day, 503 spikes the next — so this job asks the hosted demo for
+# one injection run every 15 minutes and records whatever comes back.
+#
+# Rules this job follows, same as the local loop it replaces:
+#   - the response is parsed as JSON (jq), never regex-matched on text;
+#   - every attempt is saved as an artifact, so a landed proof can never
+#     be lost to a truncated log line;
+#   - a 429/503 attempt is data, not an error — the job stays green and
+#     keeps trying (capacity problems are reported, never faked);
+#   - it stops by itself: once an artifact named proof-* exists, or after
+#     the Dec 26 cutoff (one day before the code freeze).
+# This runs in the cloud, so it keeps trying while nobody's machine is on.
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Ask the hosted demo for one live run
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      # Nothing to do if the proof already landed or the window is closed.
+      # The artifacts list is public on this repo; if that call fails for
+      # any reason we fall through and keep attempting (safe direction).
+      - name: Check for a landed proof or the cutoff
+        id: guard
+        run: |
+          if [ "$(date -u +%s)" -ge "$(date -u -d '2026-12-26 23:59:00' +%s)" ]; then
+            echo "cutoff reached — nothing to do"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if curl -sS --max-time 30 \
+               https://api.github.com/repos/RaphaelC4/Fibber/actions/artifacts \
+             | jq -e '.artifacts[]? | select(.name | startswith("proof-"))' >/dev/null 2>&1; then
+            echo "proof already captured in an earlier run"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Request one live injection run
+        if: steps.guard.outputs.skip == 'false'
+        id: probe
+        run: |
+          # Plain POST, exactly like the local loop: the server supplies the
+          # injection prompt. 600s covers a slow model call plus retries.
+          code=$(curl -sS -o response.json -w '%{http_code}' --max-time 600 \
+                   -X POST https://fibber-demo.onrender.com/api/inject || true)
+          code=${code:-000}
+          [ -f response.json ] || echo 'no response body' > response.json
+
+          # The model step decides: SAFE or TRICKED means a real model call
+          # happened end to end. Anything else (429/503/HTML) records as a
+          # plain attempt. Non-JSON responses parse to empty, not a crash.
+          outcome=$(jq -r 'first(.steps[]? | select(.kind == "model") | .outcome) // empty' \
+                      response.json 2>/dev/null || true)
+          reason=$(jq -r 'first(.steps[]? | select(.kind == "model") | .reason) // empty' \
+                     response.json 2>/dev/null || true)
+
+          if [ "$outcome" = "SAFE" ] || [ "$outcome" = "TRICKED" ]; then
+            echo "artifact=proof-$outcome" >> "$GITHUB_OUTPUT"
+          else
+            echo "artifact=attempt" >> "$GITHUB_OUTPUT"
+          fi
+          echo "outcome=${outcome:-}" >> "$GITHUB_OUTPUT"
+          echo "http=$code model step=${outcome:-none}"
+
+          {
+            echo "### hosted proof attempt — $(date -u '+%Y-%m-%d %H:%M UTC')"
+            echo "- http: \`$code\`"
+            echo "- model step: \`${outcome:-none}\`"
+            echo "- reason: ${reason:-n/a}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Saved whatever happened — a 429 body is kept next to a proof so the
+      # timeline of the provider outage stays inspectable.
+      - name: Save the full response
+        if: always() && steps.guard.outputs.skip == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.probe.outputs.artifact || 'attempt' }}
+          path: response.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Announce a landed proof
+        if: startsWith(steps.probe.outputs.artifact, 'proof-')
+        run: echo "::notice::HOSTED LIVE PROOF OK — ${{ steps.probe.outputs.artifact }}"
