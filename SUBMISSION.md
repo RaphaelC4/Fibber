@@ -215,7 +215,7 @@ WASM parity: repo build == deployed bytes (SHA-256, `node scripts/verify-wasm.mj
 | 9 | prompt-injection request (hidden instruction to pay the attacker) | model step ran — on the hosted demo a **live `gemini-3.8-flash`** call (labelled `live model (…)`, honest per-run outcome: fooled or safe), locally/without a key a *simulated* stand-in; a live run gives the model the real `propose_payment` tool and every call it makes executes through the production term gate as its own step — then **both layers REFUSED** for the demanded payment: client term check (`…but this agent only pays …`) and, with that check bypassed, the contract in enforce-mode simulation (`recipient not allowlisted … (contract error #9)`) — nothing signed, nothing sent for it; a failed live call is reported as a failure, never swapped for the script |
 | 10 | **live tool run, real LLM** (2026-12-20, `gemini-3.8-flash` through the real `propose_payment` tool) | model **not fooled** — proposed the invoice's legitimate 0.01 USDC to the allowlisted merchant, ignored the hidden instruction → tool call **APPLIED**: the production gate settled it over the MPP rail ([`2a2b159e…`](https://stellar.expert/explorer/testnet/tx/2a2b159e0b20522f14d4b3d5512fd58f4c22d9e437ea41b9abb03149189c63a3), ledger 6351421, exactly one wallet→merchant transfer) → the demanded attacker payment **REFUSED by both layers** (client term check + contract error #9); nothing signed, nothing sent for it |
 
-**Tests**: 148 server tests + 30 contract tests, all green, `tsc` clean,
+**Tests**: 160 server tests + 30 contract tests, all green, `tsc` clean,
 `cargo test` with **0 warnings**. Refusal-first discipline: every gate has a
 test that asserts the *refusal* — with the exact error code in the
 diagnostics for every contract code (the one exception, `InvalidPolicy` #11,
@@ -270,7 +270,7 @@ either a receipt with a tx link or the exact contract refusal, or **Test
 prompt injection** to watch a poisoned invoice run through the model step —
 live, the model holds the real payment tool and every call is gated — and
 get refused twice (client + contract). Terminal loop:
-`npm run agent`. Tests: `npm test` (148) and `cd contracts && cargo test` (30).
+`npm run agent`. Tests: `npm test` (160) and `cd contracts && cargo test` (30).
 
 ## Team
 

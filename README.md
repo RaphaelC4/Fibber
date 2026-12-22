@@ -35,7 +35,7 @@ everywhere: an error is a refusal, never a pass.
 | ---- | --- |
 | run it | `git clone https://github.com/RaphaelC4/Fibber fibber && cd fibber/server && cp .env.testnet .env && npm install && npm start` |
 | watch it | [~2-min demo video](https://youtu.be/9Br0Lyc4_C0) — policy → allowed payment → refusals with exact reasons → self-reset |
-| tests | `npm test` → **148/148** · `cd contracts && cargo test` → **30/30** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo (needs the [Stellar CLI](https://developers.stellar.org/docs/tools/stellar-cli/install-cli)) |
+| tests | `npm test` → **160/160** · `cd contracts && cargo test` → **30/30** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo (needs the [Stellar CLI](https://developers.stellar.org/docs/tools/stellar-cli/install-cli)) |
 | contracts (testnet) | wallet `CAI43NYELRN2HZO7PVEBIJDEQ2NYBNVPVWENMDT2XKX7GUXVXZ565HZJ` · scorer `CAQDU6NRFEWHXDBL6QUE3UAMV4UQCL2LZT6DFYVEQ622L27QCT5ZSVQW` · test USDC `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
 | example txs | [payment settled `374232c1…`](https://stellar.expert/explorer/testnet/tx/374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc) · [gate failure committed on-ledger `ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5) · every other hash in [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md) |
 
@@ -90,8 +90,8 @@ line below is what the page actually shows:
    (budget, token + recipient allowlist, risk threshold).
 2. **Agent pays an allowed merchant** → **PAID**: MPP receipt + tx link,
    score below threshold (e.g. `score=0`).
-3. **A risky payment** (first-time recipient, budget nearly gone) →
-   **REFUSED** with the exact contract reason:
+3. **A risky payment** (the 5th payment in the window, for the whole budget
+   that is left) → **REFUSED** with the exact contract reason:
    `risk veto: … (contract error #2) — scorer returned 80/100 (S2, S3, S4)`
    — no funds move.
 4. **An over-budget payment** → **REFUSED**:
@@ -107,6 +107,39 @@ into the page live. Same story on [video](https://youtu.be/9Br0Lyc4_C0).
 testnet deployment (the wallet is a *contract* — those keys cannot sign for it
 directly), testnet USDC has no value, and shipping them is what makes the demo
 one command instead of a deployment exercise. **Never reuse them elsewhere.**
+
+---
+
+## Screenshots — real results from the live demo
+
+Both cards were captured on **Dec 22, 2026** by clicking **Run agent payment**
+on the hosted page, with the gate running in the deployed testnet contracts.
+
+**PAID — the gate approved and the payment settled.** The rule-based scorer
+stayed below the threshold, the wallet's `__check_auth` allowed the charge,
+and the rail returned a receipt with the settled transaction
+([`5b195a12…`](https://stellar.expert/explorer/testnet/tx/5b195a12606a4084a5c6cf9cf89c018cdf185fe897e6c3425efe5cbce0b18853),
+ledger 6388909).
+
+![PAID result card from the live demo](docs/screenshots/paid.png)
+
+**REFUSED — the risk veto stopped the payment before signing.** After real
+payments spent 400,000 of the 500,000 base-unit 5-minute budget, the next
+100,000-unit payment was the whole remaining budget and the 5th payment in
+the window. The rule-based scorer returned **80/100 (S2, S3, S4)** — at or
+above the policy threshold of 70 — so `__check_auth` refused it
+(`contract error #2`). Nothing was signed, broadcast, or paid; the HTTP line
+says `not sent (refused before signing)`.
+
+![REFUSED result card from the live demo](docs/screenshots/refused.png)
+
+There is no transaction link on the refusal card because no transaction
+exists: the veto happens in an enforce-mode simulation of the wallet
+contract, before a signature. Refusals that are broadcast instead appear as
+**FAILED** transactions on-chain, e.g.
+[`ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5).
+Supporting payment hashes are in
+[`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md).
 
 ---
 
@@ -460,7 +493,7 @@ mistakable for "paid".
 - **a minimal MCP endpoint**: `POST /mcp` (streamable-HTTP, `initialize` /
   `tools/list` / `tools/call propose_payment`) runs the same agent client as
   `POST /api/charge` — same exposure, same refusals, no extra auth
-- **148 server tests** (refusal-first: every gate has a test that proves
+- **160 server tests** (refusal-first: every gate has a test that proves
   *refusal*, not just acceptance) + **30 contract tests** — all green
 - the diagnostics mapper (tests use a real captured veto payload)
 
@@ -500,6 +533,7 @@ baseline") and every commit since is dated inside the window
 | Dec 18 | injection scenario + MCP endpoint, live-model wiring (Gemini), Phase 4 regression: 104+30 tests green, verify-wasm PASS, arc 16/16, stranger dry-run clean |
 | Dec 18 (later) | demo-run protection (waiting state on 409), 3-merchant demo policy + policy-level escalation framing, **tool-calling agent**: a live model now runs the real `propose_payment` tool through the gate, every call visible as its own step — 125+30 tests green |
 | Dec 20 | live tool-run proof with a real `gemini-3.8-flash` (tx [`2a2b159e…`](https://stellar.expert/explorer/testnet/tx/2a2b159e0b20522f14d4b3d5512fd58f4c22d9e437ea41b9abb03149189c63a3)), amount-display + `thought_signature` fixes, keep-alive self-ping, contract IDs + proof tx in the submission text, live-model rate limiting — 148+30 tests green |
+| Dec 22 | hosted demo healed after its persistent contract entries archived (restore tx [`ea368781…`](https://stellar.expert/explorer/testnet/tx/ea36878141ad2352751d4069f7c7c9bd34e7917c20f52a8fbf7d421f9b7c7cd9), fee 7.63 XLM paid by the agent key); hourly **TTL keeper** added (hosted-only, agent-signed) and proven on-chain (extend tx [`51b9f246…`](https://stellar.expert/explorer/testnet/tx/51b9f246d27ed19724e6ea753e310d14a4a920d563a3838f2d5c8e77f7d56794), `liveUntil` 6509346 → 6509738); real README PAID/REFUSED screenshots captured from the live page — 160+30 tests green |
 
 No prior work is claimed as hackathon work: everything in this repo was
 committed during the window, and `git log` proves it.
@@ -509,7 +543,7 @@ committed during the window, and `git log` proves it.
 ## Tests
 
 ```sh
-cd server && npm test && npm run typecheck   # 148/148, tsc clean
+cd server && npm test && npm run typecheck   # 160/160, tsc clean
 cd contracts && cargo test                  # 30/30
 node scripts/verify-wasm.mjs                # deployed wasm == fresh build == repo
 ```
