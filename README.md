@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/RaphaelC4/Fibber/actions/workflows/ci.yml/badge.svg)](https://github.com/RaphaelC4/Fibber/actions/workflows/ci.yml)
 
+[![The Fibber console: spending policy, testnet accounts and a live risk verdict — click to open the demo](docs/screenshots/console.png)](https://fibber-demo.onrender.com)
+
 **The agent wallet that says no.**
 
 **▶ Live demo: https://fibber-demo.onrender.com** — open it and click
