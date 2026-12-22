@@ -13,6 +13,7 @@ import { runInjection, warmUpLiveModel } from './inject.js'
 import { PROPOSE_PAYMENT_FUNCTION } from './tools.js'
 import { runFullDemo } from './arc.js'
 import { startKeepAwake, KEEP_AWAKE_INTERVAL_MS } from './keep-awake.js'
+import { startTtlKeeper, TTL_KEEPER_INTERVAL_MS, TTL_MIN_REMAINING_LEDGERS } from './ttl-keeper.js'
 import { createRateLimiter, INJECT_COOLDOWN_MS, INJECT_HOURLY_CAP } from './rate-limit.js'
 import { getPolicy, getWeights, previewVerdict, spentInWindow } from './views.js'
 
@@ -105,34 +106,6 @@ export function createApp(config?: Config): App {
           price: cfg.price,
           agentMax: cfg.agentMax,
           liveModel: key ? (process.env.LLM_MODEL?.trim() || 'configured') : null,
-        })
-      }
-
-      if (req.method === 'GET' && path === '/api/_diag') {
-        // TEMP diagnostic (fee-overflow investigation) — remove after use.
-        let ledger: unknown = null
-        let ledgerError: string | null = null
-        try {
-          ledger = await server.getLatestLedger()
-        } catch (e) {
-          ledgerError = e instanceof Error ? e.message : String(e)
-        }
-        let charge: unknown = null
-        try {
-          charge = await chargeResource(cfg, server, `http://127.0.0.1:${cfg.port}/api/paid`)
-        } catch (e) {
-          charge = { threw: e instanceof Error ? e.message : String(e) }
-        }
-        return json(res, 200, {
-          rpcUrl: cfg.rpcUrl,
-          rpcUrlEnv: process.env.SOROBAN_RPC_URL ?? null,
-          node: process.version,
-          platform: process.platform,
-          arch: process.arch,
-          port: cfg.port,
-          ledger,
-          ledgerError,
-          charge,
         })
       }
 
@@ -601,6 +574,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const keepAwake = startKeepAwake(process.env.RENDER_EXTERNAL_URL)
   if (keepAwake) {
     console.log(`[fibber] keep-alive armed: ${keepAwake.target} every ${Math.round(KEEP_AWAKE_INTERVAL_MS / 60000)} min`)
+  }
+  // Keep the wallet/scorer contract entries from archiving. Testnet caps
+  // persistent entries at 7 days; a payment does not extend the instances or
+  // WASM code, and once they expire the next payment carries a restore fee
+  // (or fails to build when that fee overflows the fee field). Armed on the
+  // hosted instance only, alongside keep-alive — local dev and tests read and
+  // send nothing.
+  const ttlKeeper = startTtlKeeper(app.cfg, app.server, {
+    enabled: Boolean(process.env.RENDER_EXTERNAL_URL?.trim()),
+  })
+  if (ttlKeeper) {
+    console.log(
+      `[fibber] ttl keeper armed: checks every ${Math.round(TTL_KEEPER_INTERVAL_MS / 60000)} min, extends entries below ${TTL_MIN_REMAINING_LEDGERS} ledgers remaining`,
+    )
   }
   console.log(
     `[fibber] inject rate limit: 1 live run per visitor per ${Math.round(INJECT_COOLDOWN_MS / 60000)} min, ${INJECT_HOURLY_CAP}/hour global`,
