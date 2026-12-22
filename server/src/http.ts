@@ -108,6 +108,34 @@ export function createApp(config?: Config): App {
         })
       }
 
+      if (req.method === 'GET' && path === '/api/_diag') {
+        // TEMP diagnostic (fee-overflow investigation) — remove after use.
+        let ledger: unknown = null
+        let ledgerError: string | null = null
+        try {
+          ledger = await server.getLatestLedger()
+        } catch (e) {
+          ledgerError = e instanceof Error ? e.message : String(e)
+        }
+        let charge: unknown = null
+        try {
+          charge = await chargeResource(cfg, server, `http://127.0.0.1:${cfg.port}/api/paid`)
+        } catch (e) {
+          charge = { threw: e instanceof Error ? e.message : String(e) }
+        }
+        return json(res, 200, {
+          rpcUrl: cfg.rpcUrl,
+          rpcUrlEnv: process.env.SOROBAN_RPC_URL ?? null,
+          node: process.version,
+          platform: process.platform,
+          arch: process.arch,
+          port: cfg.port,
+          ledger,
+          ledgerError,
+          charge,
+        })
+      }
+
       if (req.method === 'GET' && path === '/api/state') {
         return json(res, 200, await readState(cfg, server))
       }
