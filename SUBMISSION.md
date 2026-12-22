@@ -140,6 +140,30 @@ reason*, not a surprise on the company card.
 | budget | static allowance | none | static cap | **rolling on-chain window; refused payments consume nothing** |
 | where it fails | client side | signer coordination | wherever the limit sits | **on-ledger in `__check_auth`, stable error code** |
 
+## Why Stellar
+
+The policy-wallet idea is chain-agnostic; the implementation is not. Four
+protocol features carry it, each of which would cost extra contracts,
+standards, or trust on an EVM chain:
+
+1. **Delegated authorization is native (CAP-71, Protocol 27)** — an
+   authorization entry signed by the agent's key, bound to one contract,
+   one set of arguments, one nonce, one expiry, verified by the network
+   itself. The agent gets a request with a lifetime, not a key with
+   power; Ethereum's base protocol has no equivalent.
+2. **The gate runs in the host's authorization phase** — authorizing the
+   wallet contract invokes `__check_auth` as part of executing the
+   transaction; refusal fails it with our exact error code and no state
+   change. No alternate entry point exists (proven on-ledger, tx
+   `ef37cff2…`).
+3. **Refusing is free, settling is instant** — the gate runs in
+   enforce-mode simulation before broadcast (no fee, no writes); a
+   settled payment pays 100 stroops base fee and lands in ~5 seconds.
+   Fail-closed checking is therefore cheap by construction.
+4. **Rail and token interface are native** — MPP (challenge → credential
+   → receipt) and SEP-41's mandatory `transfer` event let the demo prove
+   *Accepted ≠ paid* from on-ledger data alone.
+
 ## Threat model (summary — full table in the README)
 
 A **stolen agent key** can only propose payments the on-chain policy already

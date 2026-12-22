@@ -139,6 +139,42 @@ contracts. Money only ever moves through the bottom path.
 
 ---
 
+## Why Stellar — not an EVM clone
+
+The *idea* — policy inside the wallet, an independent veto — is
+chain-agnostic; the implementation is not. Four things the protocol gives
+us are load-bearing here, and each would need extra contracts, extra
+standards, or extra trust on an EVM chain:
+
+1. **Delegated authorization is a protocol primitive (CAP-71,
+   Protocol 27).** A transaction can carry an authorization entry signed
+   by *someone else's* key, bound to exactly this contract, these
+   arguments, this nonce and this expiry — verified by the network, not
+   by our code. That single primitive is the whole delegation model: the
+   agent's credential is a request with a lifetime instead of a key with
+   power. Ethereum's base protocol has no equivalent; a clone would bolt
+   on account abstraction or a session-key framework and inherit every
+   trust assumption that comes with it.
+2. **The gate runs in the network's own authorization phase.** When a
+   transaction authorizes the wallet contract, the host invokes the
+   wallet's `__check_auth` as part of executing it — a refusal fails the
+   transaction with our exact error code and no state change. There is no
+   alternate entry point to forget: proven on-ledger by the deliberately
+   failing tx `ef37cff2…` (see [Where the gate runs](#where-the-gate-runs-contract-not-client)).
+3. **Refusing is free; settling takes seconds.** The gate runs in
+   enforce-mode *simulation* before anything is broadcast — simulation
+   writes nothing and charges no fee — and a payment that does go through
+   pays a base fee of 100 stroops (0.00001 XLM) with ledgers closing in
+   ~5 seconds. That economy is what makes "check every payment, fail
+   closed" a sensible default rather than an expensive luxury.
+4. **The payment rail and the token interface are native.** MPP is a
+   payment protocol (challenge → credential → enforce simulation →
+   receipt), and SEP-41 requires every `transfer` to emit a verifiable
+   event — which is how the demo proves *Accepted ≠ paid* apart:
+   approval, receipt, and event are each checkable on-ledger.
+
+---
+
 ## Who it's for
 
 **One first user: the operator of an agent that pays for APIs.** Concretely:
