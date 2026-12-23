@@ -42,14 +42,15 @@ jobs:
         run: |
           rustup toolchain install 1.99.1 --profile minimal
           rustup default 1.99.1
+          rustup component add clippy
       - run: cargo test
-      # Informational only, never gates the build: clippy has warnings we
-      # deliberately do not fix — editing the contract sources would change the
-      # wasm and break byte-for-byte parity with the deployed contracts that
-      # the wasm-parity job verifies. Warnings are surfaced in the log instead.
-      - name: Clippy (informational)
+      # Warnings are expected and do not fail this step (clippy exits 0 on
+      # warnings): we deliberately do not fix them — editing the contract
+      # sources would change the wasm and break byte-for-byte parity with the
+      # deployed contracts that the wasm-parity job verifies. Warnings are
+      # surfaced in the log; only hard errors fail the build.
+      - name: Clippy
         run: cargo clippy --all-targets
-        continue-on-error: true
 
   wasm-parity:
     name: Wasm parity — deployed == repo
