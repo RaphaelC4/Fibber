@@ -607,7 +607,7 @@
       <div class="gauge">
         <div class="track">
           <div class="fill none" id="gauge-fill" style="width:0%"></div>
-          <div class="thr" id="gauge-thr" data-label="threshold" style="left:70%"></div>
+          <div class="thr" id="gauge-thr" data-label="veto ≥ 50" style="left:50%"></div>
         </div>
         <div class="scale"><span>0</span><span>100</span></div>
       </div>
@@ -890,6 +890,13 @@
         return;
       }
       if (!body) throw new Error(`server answered ${status}`);
+      if (status === 429) {
+        showResult('error', 'RATE LIMITED · TRY AGAIN SHORTLY', `
+          <div class="reason">${esc(body.error || 'too many requests — try again shortly')}</div>
+          <div class="takeaway">This is a capacity limit on the shared testnet demo, not a risk verdict:
+          nothing was signed, nothing moved, and the gate was not asked.</div>`);
+        return;
+      }
 
       if (body.paid) {
         const r = body.receipt || {};

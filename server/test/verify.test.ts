@@ -363,7 +363,7 @@ describe('mapSimulationFailure: the host masks the veto, diagnostics tell the tr
     events: [
       {
         event: {
-          contract_id: 'CAQDU6NRFEWHXDBL6QUE3UAMV4UQCL2LZT6DFYVEQ622L27QCT5ZSVQW',
+          contract_id: 'CAC5LOVGIS24KFMBQAJU2WIE4BWF4ERHFHGTIEGMNFNA7P6VIPB2CXNC',
           type: 'diagnostic',
           body: {
             v0: {

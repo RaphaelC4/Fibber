@@ -191,7 +191,8 @@ export async function* runFullDemo(
     yield await expect('payment 3 of 4', { paid: true })
     yield await expect('payment 4 of 4', { paid: true })
 
-    // 5. Remaining budget is 1× the price: S2 + S3 + S4 = 80 ≥ 70 → veto.
+    // 5. Remaining budget is 1× the price: S2 + S3 + S4 = 80 ≥ 50 (live
+    //    policy threshold) → veto.
     yield await expect('payment 5 → risk veto', { paid: false, code: 2 })
 
     // 6. Budget below what is already spent → the cheap local check refuses

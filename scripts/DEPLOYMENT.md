@@ -22,16 +22,24 @@ keys, zero value, and it is what makes the demo one command (see README).
 | contract     | id                                                          |
 | ------------ | ----------------------------------------------------------- |
 | fibber_account (smart wallet) | `CAI43NYELRN2HZO7PVEBIJDEQ2NYBNVPVWENMDT2XKX7GUXVXZ565HZJ` |
-| fibber_risk (scorer)          | `CAQDU6NRFEWHXDBL6QUE3UAMV4UQCL2LZT6DFYVEQ622L27QCT5ZSVQW` |
+| fibber_risk (scorer, hybrid build 2026-12-23) | `CAC5LOVGIS24KFMBQAJU2WIE4BWF4ERHFHGTIEGMNFNA7P6VIPB2CXNC` |
 | testnet USDC (SEP-41)         | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
 
-WASM hashes: account `6a29b11c5137d406ab0457a1717e98482bbaafe1397336fd9da1557ff6dfdd61`,
-risk `70201bdd62ad60acd6d788c60bf92765853e012640ca40478627f72de4f5c9de`.
+WASM hashes: account `6a29b11c5137d406ab0457a1717e98482bbaafe1397336fd9da1557ff6dfdd61`, risk `f70e892a5e6558d51b60a816a395d880eab02976afcf57294878447f7df0d3c0`.
 
-**Parity proof (2026-12-15):** rebuilding this repo from a clean checkout with
-`stellar contract build` produces both wasm files **byte-for-byte identical**
-to the hashes above (SHA-256 verified) — the code deployed on testnet *is*
-the code in this repository.
+The account hash was untouched since Dec 15; the risk hash is the 7,110-byte
+hybrid build. The Dec 15–22 scorer was
+`CAQDU6NRFEWHXDBL6QUE3UAMV4UQCL2LZT6DFYVEQ622L27QCT5ZSVQW` with hash
+`70201bdd62ad60acd6d788c60bf92765853e012640ca40478627f72de4f5c9de` — historical,
+superseded on 2026-12-23 (see the hybrid-scorer section below); the wallet
+was not rebuilt or redeployed.
+
+**Parity proof:** `stellar contract build` from this repo produces wasm files
+**byte-for-byte identical** to the hashes above (SHA-256 verified; first run
+2026-12-15, re-run 2026-12-23 after the scorer's hybrid update with
+`node scripts/verify-wasm.mjs` — local build == recorded hash == on-chain
+wasm hash, wallet unchanged). The code deployed on testnet *is* the code in
+this repository.
 
 ## Transaction hashes
 
@@ -62,6 +70,17 @@ the code in this repository.
 | **refusal tx broadcast (FAILED, contract #2)** | `ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5` |
 | owner `set_policy` final restore (demo policy) | `355bd31fef3e0c12f5134a6ff7dec0c89b895880a11f6c7d2cec3ef7bc16b980` |
 | owner `set_policy` demo v2 (budget 500000)    | `6769656049e6671cb6fcf288354e8f2ac6f6c66747e513e104c28b5d90240ca3` |
+| owner `set_policy` demo, **threshold 50** (2026-12-23) | `d0168f4c4d3c79cbafea3bed9ce3717ab45d3cff94d3a87f96b105816533f427` |
+| **hybrid scorer** — upload fibber_risk.wasm (2026-12-23) | `0034a03e706433ce7a75235a59f494d276b62bb788e6c0ef34b0b1310831cb75` |
+| **hybrid scorer** — deploy fibber_risk (admin owner, account wallet) | `9c9a497122d289c90ac9eb90c6f9f3019396b3852c24138306e6b9b4f047dae6` |
+| owner `set_scorer` → hybrid scorer `CAC5…` (2026-12-23) | `689344b307c8523bfe07f3df0e846d6b23146b709aa64eb099c73a22d43255dc` |
+| **payment 23 (hybrid scorer, local UI charge, ALLOW)** | `3fd4ce6bc129437077d70573160242073ead21532cea2abbb283889b9d7d2337` |
+| **payment 24 (hybrid scorer, immediate second click before `mark` fix, ALLOW)** | `4751d52e144b225003a276d1d83694bc51f953de36bd2fb0bb937e19399515fc` |
+| **payment 25 (hybrid scorer, after restart + fresh window, ALLOW)** | `15837e5293fd6633c36c87aa5266d83cc7f0aed8c03a32e2035770eed9d57b50` |
+| **payment 26 (hybrid arc run, step 2, ALLOW)** | `d5f47e9e972c975848919e4bb9f0aae4478ba1e31de3a8ae61bb039811494c55` |
+| **payment 27 (hybrid arc run, step 4, ALLOW)** | `50a39adc1b5130ac5bd00b573725136cf8eec4804ec59c7a7cd6da9e4c05e33f` |
+| **payment 28 (hybrid arc run, step 5, ALLOW)** | `18f2ba7ebd6c3afed2998d6e965c170a1943b88fb42911a7fdf5ea63ece5e865` |
+| **payment 29 (hybrid arc run, step 6, ALLOW)** | `9b9ceba2817f61427b2f09d44c525e635e1fbd8f73d1a91efaba240b0ffec60b` |
 | owner `set_policy` fast window 1800s (arc verification) | `24c06721aeda78804a6cc77c0a29bf00a0ce9dee2996659321acb38616f535c6` |
 | **payment 6 (arc click 1, ALLOW)**            | `2551d1bad74296875809632968150b1e58f8ccab9c3cf55322e7cf350bcdddae` |
 | **payment 7 (arc click 2, ALLOW)**            | `3def05cadfb29f6c01691020c0fe036d0af9371b2a589f99f81225bd78d1925f` |
@@ -86,12 +105,15 @@ Explorer: `https://stellar.expert/explorer/testnet/tx/<hash>`.
 Payments 4 and 5 were produced while engineering the broadcast refusal tx
 (SPEC §4): the wallet's gate approved them under the policy that was live at
 the time (threshold 100, then 30 < 70), so they are ordinary settled payments.
-Counting: **twenty-two payments settled in total** — 1–9 from the original
-scenario runs and the clicked arc, 10–17 from two full-demo arc runs,
-18–22 from the hosted-demo verification below (one UI charge + one full arc).
-Under the current 5-minute window only the most recent four count:
-`spent_in_window = 400000`, aging to 0 within 5 minutes of the last
-settlement.
+Counting: **twenty-nine payments settled in total** — 1–9 from the original
+scenario runs and the clicked arc, 10–17 from two full-demo arc runs, 18–22
+from the hosted-demo verification below (one UI charge + one full arc; rows
+1–22 were produced by the original scorer build under the policies then live,
+threshold 70 — historical), and 23–29 on the hybrid scorer build on
+2026-12-23 (three local UI charges + one full-demo arc). After the 2026-12-23
+arc `spent_in_window = 400000`, aging to 0 within 5 minutes of its last
+settlement. Under the current 5-minute window only the most recent four
+count.
 
 ### Hosted demo verification (2026-12-17, https://fibber-demo.onrender.com)
 
@@ -282,7 +304,10 @@ absolute ledger.
 
 Taken from `https://fibber-demo.onrender.com` in headless Chromium at 2× pixel
 density by clicking **Run agent payment**. Nothing mocked, nothing edited
-into the cards.
+into the cards. **Historical note:** captured on the original scorer build
+under **threshold 70**; the live build since 2026-12-23 is the hybrid scorer
+with **threshold 50** (the same 80/100 card is still a veto — 80 ≥ 50; a
+50/100 verdict now vetoes too). The cards are left as captured.
 
 | card | what happened | evidence |
 | ---- | ------------- | -------- |
@@ -290,7 +315,119 @@ into the cards.
 | three more PAID clicks (no card kept) | spent reached 400,000 of the 500,000 base-unit 5-minute window | [`01ba5489…`](https://stellar.expert/explorer/testnet/tx/01ba5489ad95741301c60d2816a0c4ec0ecb05e08a8c2ca9dfbaadc027300fb5) ledger 6388911 · [`e41a5b7a…`](https://stellar.expert/explorer/testnet/tx/e41a5b7a2f69211ac92520e87f5f59d46ada2836a0953302d1a94fdb421c0d4a) ledger 6388915 · [`767c8bce…`](https://stellar.expert/explorer/testnet/tx/767c8bcefd4330103e00e0f2a224c4f2367ffc6ac16c7ea5f79c8b0ed8481f86) ledger 6388917 |
 | `docs/screenshots/refused.png` | 5th payment (100,000 = entire remaining budget, 5th in window) → score **80/100 (S2, S3, S4)** ≥ 70 → veto | `REFUSED · NO FUNDS MOVED`; reason names `contract error #2`; HTTP `not sent (refused before signing)`; **no tx exists** — refused in the enforce-mode simulation |
 
+### Hybrid scorer + demo hardening (2026-12-23)
+
+**What changed.** The scorer's seen-recipient memory was a bounded 64-entry
+FIFO inside instance storage, so a 65th distinct recipient evicted the first
+(and a manuscript review flagged that a bounded list is not a real
+"remembered payee" set). The hybrid build:
+
+- writes **one persistent entry per distinct recipient**
+  (`SeenRecipient(Address)` → `true`) on a successful payment, and refreshes
+  its TTL on every write when it falls under **17,280 ledgers** (~1 day),
+  extending it to **120,960 ledgers** (7 days, the testnet cap). S1 and
+  `was_seen` read that entry; the set grows with distinct recipients, never
+  with payment count.
+- keeps a **bounded FIFO ring of at most 64 payment timestamps** in instance
+  storage for S3 / `payments_in_window` — storage cannot grow with payment
+  count.
+- If a recipient entry ever archives after long inactivity, that recipient
+  simply reads as first-time again: S1 adds +40 — conservative (it raises
+  the score, never lowers it). Normal judging activity keeps paid merchants
+  refreshed for 7 days.
+- **The wallet contract was not touched**: `fibber_account.wasm` stays
+  `6a29b11c…fdd61`, so its `__check_auth`, policy gate and error codes are
+  byte-identical. Only the scorer was rebuilt, uploaded, deployed and wired.
+- **Threshold lowered 70 → 50** in all four `scripts/policy*.json` files and
+  on-chain (`set_policy` tx `d0168f4c…`, 2026-12-23 12:15:58Z: budget
+  500000, window 300, threshold 50, 3 recipients; re-applied by every arc
+  reset, latest `81924154…`). With weights 40/30/30/20 the reachable scores
+  are 0, 30, 40, 50, 60, 70, 80, 90, 100; at 50, known-merchant near-limit
+  payments (`S2+S4 = 50`) now veto, which is the point of the lower line.
+- **Rate-limit bug found live and fixed.** The charge limiter anchored its
+  15 s per-visitor cooldown at *admission*; a payment took 16.3 s, so a
+  second immediate click was admitted at 12:55:03Z (tx `4751d52e…`).
+  `RateLimiter.mark(ip)` now re-anchors that visitor's cooldown at request
+  **completion** (`/api/charge` calls it in `finally`) without touching the
+  global 120/hour cap. `/api/demo` also gained its own limiter (1 per
+  visitor per 3 min, 12/hour global). Refusals are honest `429` +
+  `Retry-After`; state (`409`) is still checked before capacity.
+- **Tests:** contract **30 → 33** (new: `storage_stays_bounded_across_2000_payments`
+  — 2,000 calls to the real `score` entrypoint, ring capped at 64, entry
+  present, window ages to 0; `seen_recipients_are_remembered_individually_beyond_64`
+  — 100 distinct recipients all remembered; `seen_recipient_ttl_is_extended_on_write`
+  — new entry TTL == 120,960, then a later payment refreshes it from below
+  threshold); server **160 → 165** (`mark` unit test + route coverage);
+  `tsc --noEmit` clean; `cargo test` 0 warnings.
+
+**Deploy transactions (2026-12-23):**
+
+| what | hash |
+| ---- | ---- |
+| upload hybrid `fibber_risk.wasm` (`f70e892a…`, 7,110 B) | `0034a03e706433ce7a75235a59f494d276b62bb788e6c0ef34b0b1310831cb75` |
+| deploy hybrid scorer (admin owner, account wallet) | `9c9a497122d289c90ac9eb90c6f9f3019396b3852c24138306e6b9b4f047dae6` |
+| owner `set_scorer` → `CAC5…` (wallet now points here) | `689344b307c8523bfe07f3df0e846d6b23146b709aa64eb099c73a22d43255dc` |
+| owner `set_policy` demo with threshold 50 | `d0168f4c4d3c79cbafea3bed9ce3717ab45d3cff94d3a87f96b105816533f427` |
+
+**On-chain verification after wiring (latest ledger 6401353):**
+
+- wallet `get_scorer` == `CAC5LOVGIS24KFMBQAJU2WIE4BWF4ERHFHGTIEGMNFNA7P6VIPB2CXNC` == configured `SCORER_ID`;
+- wallet `get_policy`: budget 500000, window 300 s, threshold **50**, 3 recipient allowlist entries, testnet USDC only;
+- scorer `get_weights`: 40/30/30/20; scorer instance entries: `Account`, `Admin`, `Weights`;
+- `was_seen(primary)` false, `payments_in_window(300)` 0, `preview(100000, primary, remaining 500000, 300)` → 40 `[S1]`;
+- wallet wasm hash still `6a29b11c…fdd61`; scorer wasm hash `f70e892a…d3c0`.
+
+**Live local run on the hybrid scorer (fresh state, 2026-12-23):**
+
+| check | result |
+| ----- | ------ |
+| first `POST /api/charge` (old admission-anchored cooldown) | 12:54:48Z **PAID** tx `3fd4ce6b…`, score 40 `[S1]`, took 16.3 s |
+| immediate second `POST /api/charge` | **unexpectedly admitted** (16.3 s > 15 s admission cooldown), settled tx `4751d52e…` at 12:55:03Z — exposed the bug; `mark` fix + tests followed, server restarted |
+| single `POST /api/charge` after restart & fresh window | 13:00:48Z **PAID** tx `15837e52…`, score **0** (primary already remembered across payments and the restart), 15.8 s |
+| immediate second `POST /api/charge` | **HTTP 429**, `Retry-After: 15`, body: `one payment per 15 seconds per visitor - the demo shares one testnet wallet; try again shortly` (proves the `mark` fix; nothing recorded for the refused click) |
+| known-merchant near-limit preview (spent 100000, inWindow 1, amount = remaining 400000) | score **50** `[S2, S4]` ≥ 50 → veto (no S1 because seen; below the old 70 line) |
+| persistent seen entry via RPC `getLedgerEntries` | key `[SeenRecipient, GD7AFN…5SDKYM]`, durability **persistent**, value `true`, `lastModifiedLedgerSeq` 6401366, `liveUntilLedgerSeq` 6522325 (= 120,851 ledgers ≈ 7 days left at latest ledger 6401474) |
+| full-demo arc `POST /api/demo` (13:04:13Z–13:06:58Z) | **16/16** steps matched, reset clean: payment 1 score 0; payments 2–4 score 30 `[S3]` (a charge from 13:00:48Z was still inside the 300 s window, so S3 starts one payment earlier — still < 50); payment 5 **REFUSED** `contract error #2` — scorer returned **80/100 (S2, S3, S4)** ≥ 50; then over-budget #7, scorer paused #1, wallet paused #10, reset |
+
+Arc hashes on the hybrid run:
+
+| step | tx |
+| ---- | -- |
+| 1 — fresh window (1 s policy) | `fd1a4f75e905df8121b00ed7e40c063c63f9ecd241601ccad41c1b5b54b7c4c4` |
+| 2 — payment 1, PAID score 0 | `d5f47e9e972c975848919e4bb9f0aae4478ba1e31de3a8ae61bb039811494c55` |
+| 3 — demo policy restored (300 s, threshold 50) | `fa3bd1fd38107fe45322cab1c4505ec8f88be2260702ed7d694c7433d355cc4c` |
+| 4 — payment 2, PAID (30, S3) | `50a39adc1b5130ac5bd00b573725136cf8eec4804ec59c7a7cd6da9e4c05e33f` |
+| 5 — payment 3, PAID (30, S3) | `18f2ba7ebd6c3afed2998d6e965c170a1943b88fb42911a7fdf5ea63ece5e865` |
+| 6 — payment 4, PAID (30, S3) | `9b9ceba2817f61427b2f09d44c525e635e1fbd8f73d1a91efaba240b0ffec60b` |
+| 7 — payment 5, REFUSED #2 (80, S2/S3/S4) | no tx — refused in enforce-mode simulation |
+| 8 — tight policy | `f6beed635f58103e13306e4daaad08ad61b883a50f3455de0c5334d1c60c2da1` |
+| 9 — over budget, REFUSED #7 | no tx |
+| 10 — demo policy restored | `97c5761a84d7f233c4c2006caa98c7f2c443b121090643bb4bba977b7f57f002` |
+| 11 — scorer paused | `0762f2ab91c2a8fb2a8d2a968df89462a4b631191dbbd6aa9294c2810197ac17` |
+| 12 — scorer paused, REFUSED #1 | no tx |
+| 13 — scorer unpaused | `54552bb7f87d1c971bf56df6ef4aa4c8a926632e0c262994d615ecfe1a657e0f` |
+| 14 — wallet paused | `0598322232935ef556a9b59830b201805b543d2c141bdba175e3165f2fd38cc3` |
+| 15 — wallet paused, REFUSED #10 | no tx |
+| 16 — reset: wallet unpause `0c3ac0e4f8c020d394b225fe1f0712d2d9a998bff66cfeeef500f662c38e6a82` + set_policy `81924154bef12ed1c8420b7469c4398ef7835bc5a66d953d1e9533f8541a2ae1` | (scorer was already unpaused by step 13) |
+
+After the arc: wallet `get_policy` threshold 50, budget 500000, window 300,
+3 recipients; `spent_in_window` 400000, aging to 0 within 5 minutes of
+13:06:58Z. Hosted instance still runs the previous build until this commit
+is pushed and Render redeploys; the **TTL keeper** reads the scorer ID from
+its environment (`SCORER_ID`, updated to `CAC5…` in `render.yaml` and
+`.env.testnet`), so the new scorer's instance + code are covered once that
+deploy lands. Per-recipient seen entries are not enumerated by the keeper —
+they rely on payment writes to refresh their 7-day TTL, and archiving only
+makes S1 conservative (see above).
+
 ## Demo scenarios (run 2026-12-15, all on testnet)
+
+**Historical note:** this table records the original 2026-12-15 runs on the
+original scorer build under **threshold 70**. The live build since
+2026-12-23 is the hybrid scorer under **threshold 50**; the same refusal
+evidence reproduced on it is in the 2026-12-23 section above (arc payment 5:
+`80 (S2, S3, S4)` ≥ 50, contract error #2; known-merchant near-limit preview
+`50 (S2, S4)` ≥ 50).
 
 Every refusal below was produced by the deployed contracts, not by client-side
 checks: the reason string is recovered from the enforce-mode simulation's
@@ -303,7 +440,7 @@ below); 6–8 are manual proofs.
 | # | scenario | outcome | exact reason shown |
 |---| ---------- | ------- | ------------------ |
 | 1 | allowed payment (0.01 USDC) | **PAID** + receipt | tx `374232c1…`, payment 2 `d02d6465…`; wallet −0.01, merchant +0.01 verified on-chain |
-| 2 | scorer veto (score ≥ 70) | REFUSED, no funds moved | `risk veto: … (contract error #2) — scorer returned 80/100 (S2, S3, S4)` |
+| 2 | scorer veto (score ≥ 70 at the time; live threshold 50) | REFUSED, no funds moved | `risk veto: … (contract error #2) — scorer returned 80/100 (S2, S3, S4)` |
 | 3 | over daily budget | REFUSED, no funds moved | `daily budget exceeded: … (contract error #7)` (budget tightened to 150000 vs spent 200000, then restored) |
 | 4 | scorer paused | REFUSED, no funds moved | `risk scorer unavailable: … (contract error #1)`; preview showed `NO VERDICT: the scorer is paused, so the wallet fails closed` |
 | 5 | wallet paused by owner | REFUSED, no funds moved | `wallet paused: the owner has suspended agent payments (contract error #10)` |
@@ -341,15 +478,20 @@ contract refusal — and the arc did exactly what it should: **stopped, showed
 the truth, reset itself** (policy restore tx `dc6fa0ec…`). Immediate rerun:
 **16/16** (payment 4 `2b698422…`, final reset `4bda96ae…`).
 
+Hybrid-scorer rerun 2026-12-23 (local, threshold 50): **16/16**, reset clean —
+hashes and the per-step table in the 2026-12-23 section above.
+
 The live policy is `scripts/policy-demo.json` (budget 500 000 = five 0.01
-payments, threshold 70, **300-second rolling window**), so a judge can run it
-as often as they like:
+payments, **threshold 50**, **300-second rolling window**), so a judge can run
+it as often as they like:
 
 1. **fresh window** — a 1-second policy is installed for payment 1 only, so
    the wallet's spend record prunes on the next write (`set_policy` alone
    does not clear it), then the demo policy comes back. Two owner txs per run.
-2. payments 1–4 → **PAID** (scores 0, 0, 30, 30 — S1 never fires for the
-   already-seen merchant, S3 starts at the 3rd payment)
+2. payments 1–4 → **PAID** (score 0 for the first, then 30 — S1 never fires
+   for the already-seen merchant; S3 starts once two prior payments sit in
+   the 300 s window, so the exact start can be one payment earlier when a
+   previous run's payments are still inside the window; always < 50)
 3. payment 5 → **REFUSED** — budget left is 1× the price (under 2×), so
    S2+S3+S4 fire: `risk veto … (contract error #2) — scorer returned 80/100
    (S2, S3, S4)`
@@ -402,16 +544,21 @@ stellar contract invoke --id <usdc-C> --network testnet --source-account merchan
 - `daily_budget`: deployed at **300 000** base units (0.03 USDC = three 0.01
   payments). The over-budget demo was run by tightening to 150 000
   (`scripts/policy-tight.json`, tx `37ae282b…`) and restoring (tx `691b121c…`).
-  **Currently live: `scripts/policy-demo.json` — budget 500 000, threshold 70,
-  window 300 s** (applied tx `67696560…`, window-300 tx `088ee510…`, last
-  restore tx `39366a2a…` from arc run 2), sized so a fresh window plays the
-  demo arc in exactly five payments (4 × PAID, then the scorer veto) —
-  verified twice back-to-back via the full-demo button, see above. Seventeen
-  payments have settled in total; under the 5-minute window only the latest
-  four count (`spent_in_window` 400 000, aging out within 5 minutes)
+  **Currently live: `scripts/policy-demo.json` — budget 500 000, threshold 50,
+  window 300 s** (threshold-50 tx `d0168f4c…` on 2026-12-23; re-applied by
+  every arc reset, latest `81924154…`; earlier threshold-70 applies were
+  `67696560…`, window-300 `088ee510…`, `39366a2a…` — historical), sized so a
+  fresh window plays the demo arc in exactly five payments (4 × PAID, then
+  the scorer veto) — verified on 2026-12-23 with the hybrid scorer and
+  previously twice back-to-back on the original scorer, see above.
+  Twenty-nine payments have settled in total; under the 5-minute window only
+  the latest four count (`spent_in_window` 400 000 right after a run, aging
+  out within 5 minutes)
 - `window_secs`: **300** (rolling 5 minutes — the demo choice, so judges can
   re-run instantly; production would use 86 400 with no other change)
-- `risk_threshold`: **70** (verdict ≥ 70 vetoes)
+- `risk_threshold`: **50** (verdict ≥ 50 vetoes; reachable scores are 0, 30,
+  40, 50, 60, 70, 80, 90, 100. Lowered from 70 on 2026-12-23 so a known
+  merchant's near-limit payment `S2+S4 = 50` is vetoed too)
 - `token_allowlist`: testnet USDC only
 - `recipient_allowlist`: merchant only
 

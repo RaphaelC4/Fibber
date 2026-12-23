@@ -100,8 +100,8 @@ describe('policy files', () => {
   it('the demo policy allowlists three merchants, primary first — never the attacker', () => {
     const policy = readPolicyFile(path.join(scriptsDir, 'policy-demo.json'))
     assert.equal(policy.recipient_allowlist.length, 3, 'several merchants so the allowlist reads as owner policy, not a hardcode')
-    // The arc pays cfg.recipient (= this primary entry), so the scorer has
-    // already seen it: S1 stays silent and the arc's 80 ≥ 70 math is unchanged.
+    // The arc pays cfg.recipient (= this primary entry), so after one payment
+    // the scorer has seen it: S1 stays silent and the arc's 80 ≥ 50 math holds.
     assert.equal(policy.recipient_allowlist[0], 'GD7AFNRJPWN5VQYWMXULUCJHTHUNJBK7WKRJX7HKCR6L3GSCZJ5SDKYM')
     assert.ok(
       !policy.recipient_allowlist.includes(INJECTION_ATTACKER),
@@ -197,6 +197,50 @@ describe('POST /api/demo gates', () => {
       assert.equal(res.status, 409)
     } finally {
       __internals.locks.arc = false
+    }
+  })
+
+  it('429s a payment inside the per-visitor cooldown — honest, with Retry-After, nothing spent', async () => {
+    const visitor = '203.0.113.77'
+    __internals.chargeRate.reset()
+    assert.equal(__internals.chargeRate.take(visitor).allowed, true, 'this visitor already paid a moment ago')
+    try {
+      const res = await fetch(`${base}/api/charge`, {
+        method: 'POST',
+        headers: { 'X-Forwarded-For': visitor },
+      })
+      assert.equal(res.status, 429)
+      const retryAfter = res.headers.get('Retry-After')
+      assert.ok(retryAfter && Number(retryAfter) >= 1, 'the client is told when to come back')
+      const body = (await res.json()) as { error: string }
+      assert.match(body.error, /one payment per 15 seconds per visitor/)
+      assert.equal(__internals.locks.charging, false, 'a rate-limited click never takes the in-flight lock')
+    } finally {
+      __internals.chargeRate.reset()
+    }
+  })
+
+  it('429s a full demo inside the per-visitor cooldown only after the config gate, with Retry-After', async () => {
+    const visitor = '203.0.113.78'
+    const saved = process.env.OWNER_SECRET
+    process.env.OWNER_SECRET = 'test-only-not-used-because-rate-limited'
+    __internals.demoRate.reset()
+    assert.equal(__internals.demoRate.take(visitor).allowed, true, 'this visitor already ran an arc')
+    try {
+      const res = await fetch(`${base}/api/demo`, {
+        method: 'POST',
+        headers: { 'X-Forwarded-For': visitor },
+      })
+      assert.equal(res.status, 429)
+      const retryAfter = res.headers.get('Retry-After')
+      assert.ok(retryAfter && Number(retryAfter) >= 1, 'the client is told when to come back')
+      const body = (await res.json()) as { error: string }
+      assert.match(body.error, /one full demo per 3 minutes per visitor/)
+      assert.equal(__internals.locks.arc, false, 'a rate-limited arc never takes the lock or sends a tx')
+    } finally {
+      __internals.demoRate.reset()
+      if (saved === undefined) delete process.env.OWNER_SECRET
+      else process.env.OWNER_SECRET = saved
     }
   })
 

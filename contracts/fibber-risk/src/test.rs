@@ -21,11 +21,14 @@ use soroban_sdk::xdr::{
 };
 use soroban_sdk::{
     contracttype,
-    testutils::{Address as _, Ledger as _},
+    testutils::{storage::Persistent as _, Address as _, Ledger as _},
     vec, Address, Bytes, BytesN, Env, IntoVal, TryFromVal, Val,
 };
 
-use crate::{Error, FibberRisk, FibberRiskClient, Weights};
+use crate::{
+    DataKey, Error, FibberRisk, FibberRiskClient, Weights, MAX_RECENT_PAYMENTS,
+    SEEN_TTL_EXTEND_TO, SEEN_TTL_THRESHOLD,
+};
 
 const WINDOW: u32 = 86_400;
 /// Signature expiry (ledgers) used by every test entry.
@@ -85,10 +88,11 @@ fn register_stellar_account(e: &Env, key: &Keypair) -> Address {
 /// The canonical payload a plain (non-delegated) account signs:
 /// preimage-with-address, SHA-256 hashed — the exact bytes the host
 /// verifies against.
-fn auth_payload(
+fn auth_payload_until(
     e: &Env,
     account: &Address,
     nonce: i64,
+    expiration: u32,
     invocation: &SorobanAuthorizedInvocation,
 ) -> BytesN<32> {
     let preimage = HashIdPreimage::SorobanAuthorizationWithAddress(
@@ -96,7 +100,7 @@ fn auth_payload(
             network_id: XdrHash(e.ledger().network_id().to_array()),
             address: account.clone().try_into().unwrap(),
             nonce,
-            signature_expiration_ledger: EXP,
+            signature_expiration_ledger: expiration,
             invocation: invocation.clone(),
         },
     );
@@ -116,7 +120,18 @@ fn plain_signed_entry(
     nonce: i64,
     invocation: SorobanAuthorizedInvocation,
 ) -> SorobanAuthorizationEntry {
-    let payload = auth_payload(e, account, nonce, &invocation);
+    plain_signed_entry_until(e, signer, account, nonce, EXP, invocation)
+}
+
+fn plain_signed_entry_until(
+    e: &Env,
+    signer: &Keypair,
+    account: &Address,
+    nonce: i64,
+    expiration: u32,
+    invocation: SorobanAuthorizedInvocation,
+) -> SorobanAuthorizationEntry {
+    let payload = auth_payload_until(e, account, nonce, expiration, &invocation);
     let signature = signer.sign(&payload.to_array()).to_bytes();
     let sig_val = to_scval(
         e,
@@ -132,7 +147,7 @@ fn plain_signed_entry(
         credentials: SorobanCredentials::AddressV2(SorobanAddressCredentials {
             address: account.clone().try_into().unwrap(),
             nonce,
-            signature_expiration_ledger: EXP,
+            signature_expiration_ledger: expiration,
             signature: sig_val,
         }),
         root_invocation: invocation,
@@ -308,7 +323,7 @@ fn score_without_account_authorization_is_refused() {
 }
 
 #[test]
-fn score_records_history_and_preview_reflects_it() {
+fn score_records_payment_and_preview_reflects_it() {
     let e = Env::default();
     e.ledger().set_timestamp(1_000_000);
     let f = setup(&e);
@@ -448,4 +463,177 @@ fn set_weights_requires_admin_signature() {
     e.set_auths(&[plain_signed_entry(&e, &f.admin_key, &f.admin, 2, inv)]);
     f.client.try_set_weights(&weights).unwrap().unwrap();
     assert_eq!(f.client.get_weights().s1, 1);
+}
+
+// ---------------------------------------------------------------------------
+// Bounded state — the payment log can never grow with payment count
+// ---------------------------------------------------------------------------
+
+#[test]
+fn storage_stays_bounded_across_2000_payments() {
+    let e = Env::default();
+    e.ledger().set_timestamp(1_000_000);
+    let f = setup(&e);
+    let recipient = Address::generate(&e);
+
+    for i in 0..2_000i64 {
+        let inv = score_invocation(
+            &e,
+            &f.risk,
+            100,
+            Some(recipient.clone()),
+            1_000_000,
+            WINDOW,
+        );
+        e.set_auths(&[plain_signed_entry(
+            &e,
+            &f.admin_key,
+            &f.admin,
+            i + 1,
+            inv,
+        )]);
+        let v = f
+            .client
+            .try_score(&100, &Some(recipient.clone()), &1000000, &WINDOW)
+            .unwrap()
+            .unwrap();
+        let expected = if i == 0 {
+            40 // first time: S1
+        } else if i == 1 {
+            0 // known recipient, small payment, only 1 prior in window
+        } else {
+            30 // known recipient, 3rd+ in window: S3
+        };
+        assert_eq!(v.score, expected, "payment {}", i + 1);
+    }
+
+    // One persistent seen entry (not one per payment); the timestamp ring
+    // stopped at its cap.
+    let key = DataKey::SeenRecipient(recipient.clone());
+    let recent: soroban_sdk::Vec<u64> = e.as_contract(&f.risk, || {
+        assert!(e.storage().persistent().has(&key));
+        e.storage()
+            .instance()
+            .get(&DataKey::RecentPayments)
+            .unwrap()
+    });
+    assert!(f.client.was_seen(&recipient));
+    assert_eq!(recent.len(), MAX_RECENT_PAYMENTS);
+    assert_eq!(MAX_RECENT_PAYMENTS, 64);
+    assert_eq!(f.client.payments_in_window(&WINDOW), MAX_RECENT_PAYMENTS);
+
+    // Let the window pass: the bounded ring ages out completely while the
+    // persistent recipient entry stays (and is still remembered).
+    e.ledger().set_timestamp(1_000_000 + WINDOW as u64 + 1);
+    assert_eq!(f.client.payments_in_window(&WINDOW), 0);
+    assert!(f.client.was_seen(&recipient));
+    let v = f
+        .client
+        .try_preview(&100, &Some(recipient.clone()), &1000000, &WINDOW)
+        .unwrap()
+        .unwrap();
+    assert_eq!(v.score, 0, "known recipient, small payment, fresh window");
+}
+
+#[test]
+fn seen_recipients_are_remembered_individually_beyond_64() {
+    let e = Env::default();
+    e.ledger().set_timestamp(1_000_000);
+    let f = setup(&e);
+    let mut recipients = std::vec::Vec::new();
+
+    // 100 distinct recipients: past the old 64-entry cap, so this proves
+    // seen memory is no longer a bounded FIFO that evicts the oldest.
+    for i in 0..100i64 {
+        let recipient = Address::generate(&e);
+        recipients.push(recipient.clone());
+        let inv = score_invocation(
+            &e,
+            &f.risk,
+            100,
+            Some(recipient.clone()),
+            1_000_000,
+            WINDOW,
+        );
+        e.set_auths(&[plain_signed_entry(
+            &e,
+            &f.admin_key,
+            &f.admin,
+            i + 1,
+            inv,
+        )]);
+        let v = f
+            .client
+            .try_score(&100, &Some(recipient), &1000000, &WINDOW)
+            .unwrap()
+            .unwrap();
+        // Every recipient is new (S1 = 40); by the third call the
+        // within-window velocity signal also fires (S3 = 30).
+        let expected = if i < 2 { 40 } else { 70 };
+        assert_eq!(v.score, expected, "fresh recipient {}", i + 1);
+    }
+
+    for (idx, recipient) in recipients.iter().enumerate() {
+        assert!(
+            f.client.was_seen(recipient),
+            "recipient {} must still be remembered",
+            idx + 1
+        );
+        assert!(e.as_contract(&f.risk, || e
+            .storage()
+            .persistent()
+            .has(&DataKey::SeenRecipient(recipient.clone()))));
+    }
+    assert_eq!(f.client.payments_in_window(&WINDOW), MAX_RECENT_PAYMENTS);
+}
+
+#[test]
+fn seen_recipient_ttl_is_extended_on_write() {
+    let e = Env::default();
+    e.ledger().set_timestamp(1_000_000);
+    let f = setup(&e);
+    let recipient = Address::generate(&e);
+    let key = DataKey::SeenRecipient(recipient.clone());
+
+    let inv = score_invocation(&e, &f.risk, 100, Some(recipient.clone()), 1_000_000, WINDOW);
+    e.set_auths(&[plain_signed_entry(&e, &f.admin_key, &f.admin, 1, inv)]);
+    f.client
+        .try_score(&100, &Some(recipient.clone()), &1000000, &WINDOW)
+        .unwrap()
+        .unwrap();
+    let first_ttl = e.as_contract(&f.risk, || e.storage().persistent().get_ttl(&key));
+    assert_eq!(
+        first_ttl, SEEN_TTL_EXTEND_TO,
+        "a new recipient entry is extended to the 7-day testnet cap"
+    );
+
+    // Advance until the entry is inside the refresh threshold, then pay the
+    // recipient again: the TTL must be pushed back out.
+    let live_until = e.ledger().sequence() + first_ttl;
+    e.ledger()
+        .set_sequence_number(live_until - SEEN_TTL_THRESHOLD + 1);
+    let low_ttl = e.as_contract(&f.risk, || e.storage().persistent().get_ttl(&key));
+    assert!(
+        low_ttl < SEEN_TTL_THRESHOLD,
+        "test precondition: TTL is below the refresh threshold (got {low_ttl})"
+    );
+
+    let inv = score_invocation(&e, &f.risk, 100, Some(recipient.clone()), 1_000_000, WINDOW);
+    e.set_auths(&[plain_signed_entry_until(
+        &e,
+        &f.admin_key,
+        &f.admin,
+        2,
+        e.ledger().sequence() + EXP,
+        inv,
+    )]);
+    f.client
+        .try_score(&100, &Some(recipient.clone()), &1000000, &WINDOW)
+        .unwrap()
+        .unwrap();
+    let refreshed_ttl = e.as_contract(&f.risk, || e.storage().persistent().get_ttl(&key));
+    assert_eq!(
+        refreshed_ttl, SEEN_TTL_EXTEND_TO,
+        "another payment refreshes the recipient entry's TTL"
+    );
 }

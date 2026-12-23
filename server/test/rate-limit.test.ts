@@ -4,6 +4,10 @@ import {
   createRateLimiter,
   INJECT_COOLDOWN_MS,
   INJECT_HOURLY_CAP,
+  CHARGE_COOLDOWN_MS,
+  CHARGE_HOURLY_CAP,
+  DEMO_COOLDOWN_MS,
+  DEMO_HOURLY_CAP,
   RATE_WINDOW_MS,
 } from '../src/rate-limit.js'
 
@@ -55,6 +59,23 @@ describe('createRateLimiter — per-visitor cooldown', () => {
     assert.equal(limiter.take('203.0.113.7').allowed, true)
     assert.equal(limiter.take('203.0.113.8').allowed, true, 'a different visitor is unaffected')
     assert.equal(limiter.take('203.0.113.7').allowed, false, 'the first is still in cooldown')
+  })
+
+  it('mark restarts the cooldown from completion of a slow request, without touching the global cap', () => {
+    const clock = fakeClock()
+    const limiter = createRateLimiter({ cooldownMs: 15_000, hourlyCap: 2, now: clock.now })
+
+    assert.equal(limiter.take('203.0.113.9').allowed, true)
+    clock.advance(16_000) // the payment itself took longer than the cooldown
+    limiter.mark('203.0.113.9')
+    const next = limiter.take('203.0.113.9')
+    assert.equal(next.allowed, false, 'the cooldown counts from completion, not admission')
+    if (next.allowed) return
+    assert.equal(next.retryAfterSec, 15)
+    clock.advance(15_000)
+    assert.equal(limiter.take('203.0.113.9').allowed, true, 'exactly one cooldown later it is admitted')
+    // Admission #1 + the run after the cooldown = the cap of 2; mark added none.
+    assert.equal(limiter.take('203.0.113.10').allowed, false, 'mark never consumed global cap')
   })
 })
 
@@ -124,5 +145,39 @@ describe('createRateLimiter — reset and shipped defaults', () => {
       INJECT_HOURLY_CAP * RATE_WINDOW_MS <= 20 * 3_600_000,
       'the cap is expressed per hour, never per day — the daily quota is the provider’s',
     )
+  })
+
+  it('payment and full-demo limits are modest for a judge, bounded for the chain', () => {
+    assert.equal(CHARGE_COOLDOWN_MS, 15_000, 'one payment click per visitor per 15s (a payment takes seconds)')
+    assert.equal(CHARGE_HOURLY_CAP, 120, 'up to 120 payment clicks an hour across everyone')
+    assert.equal(DEMO_COOLDOWN_MS, 180_000, 'one full arc per visitor per 3 min (arc itself takes ~2)')
+    assert.equal(DEMO_HOURLY_CAP, 12, 'at most 12 full arcs an hour across everyone')
+    assert.ok(CHARGE_COOLDOWN_MS * 4 < DEMO_COOLDOWN_MS, 'the heavier route has the longer cooldown')
+  })
+
+  it('custom route messages state the real limit and stay honest capacity facts', () => {
+    const clock = fakeClock()
+    const limiter = createRateLimiter({
+      cooldownMs: 15_000,
+      hourlyCap: 2,
+      cooldownReason: 'one payment per 15 seconds per visitor — try again shortly',
+      capReason: (cap) => `the demo's payment budget for this hour is used up (${cap} per hour); try again later`,
+      now: clock.now,
+    })
+
+    assert.equal(limiter.take('203.0.113.1').allowed, true)
+    const cooldown = limiter.take('203.0.113.1')
+    assert.equal(cooldown.allowed, false)
+    if (!cooldown.allowed) {
+      assert.equal(cooldown.reason, 'one payment per 15 seconds per visitor — try again shortly')
+      assert.equal(cooldown.retryAfterSec, 15)
+    }
+    assert.equal(limiter.take('203.0.113.2').allowed, true)
+    const cap = limiter.take('203.0.113.3')
+    assert.equal(cap.allowed, false)
+    if (!cap.allowed) {
+      assert.match(cap.reason, /payment budget for this hour is used up \(2 per hour\)/)
+      assert.ok(cap.retryAfterSec >= 1 && cap.retryAfterSec <= 3600)
+    }
   })
 })

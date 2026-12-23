@@ -4,12 +4,16 @@ Six frames, ~85 s, 1920×1080, mic voiceover **+ burned-in captions.
 Frames are rendered in [`board.html`](board.html) (scroll; append `?raw=1`
 for pixel-true 1:1 output when snapshotting).
 
-> **Status: final** — 89.40 s, 9 audio cues, QC exit 0 (recorded 2026-12-16).
-> Filmed against the then-live state: 56 server tests and a 24 h budget
-> window. The repo has since grown (72 server tests, a self-resetting
-> full-demo button, 5-minute demo window — see README / DEPLOYMENT.md); the
-> video's on-screen numbers were true when filmed and nothing in it
-> contradicts the current repo. Pre-flight notes below are kept as recorded.
+> **Status: final recording** — 89.40 s, 9 audio cues, QC exit 0 (recorded 2026-12-16).
+> Filmed against the then-live build: **threshold 70, original scorer build,
+> 56 server / 30 contract tests, 24 h budget window**. The live repo has
+> since moved on (Dec 17: self-resetting full-demo arc + 5-minute demo
+> window; Dec 23: **hybrid scorer** with persistent per-recipient seen
+> memory + bounded 64-timestamp ring, **threshold 50**, **165 server / 33
+> contract tests** — see README / DEPLOYMENT.md). The video's on-screen
+> numbers were true when filmed; the live demo and docs are the current
+> build. Pre-flight notes below are kept as recorded and are not live
+> instructions.
 
 ---
 

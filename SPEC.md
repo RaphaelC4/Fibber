@@ -176,7 +176,8 @@ Risk signals v1 (deterministic, on-chain state only — labeled **rule-based, no
 | S3 velocity ≥ 3 payments in window | 30 |
 | S4 amount ≥ 90% of remaining budget (near-limit probe) | 20 |
 
-`score = min(100, Σ weights)`; threshold default 70; owner tunes weights on scorer,
+`score = min(100, Σ weights)`; threshold default 70 in the original design —
+the live demo policy has used **50** since the Dec 23 amendment; owner tunes weights on scorer,
 threshold on account. Reasons vector returned to the caller — the wallet folds
 score + reasons into its refusal diagnostic. There is deliberately **no
 approval event**: approval evidence is the MPP receipt + verified SEP-41
@@ -265,8 +266,9 @@ and click **Run full demo**. Or locally: `git clone` → `cd fibber/server` → 
 (published testnet creds, on purpose) → `npm install` → `npm start` → open
 `http://localhost:8787` and click **Run full demo** (whole arc + self-reset;
 single loop: **Run agent payment**; terminal loop: `npm run agent`; admin:
-`npm run admin`). Tests: `npm test` (148) and
-`cd contracts && cargo test` (30). Two dependencies: Rust toolchain + Node ≥22.23.
+`npm run admin`). Tests: `npm test` (**165** today; 148 when this section was
+written) and `cd contracts && cargo test` (**33** today; 30 then). Two
+dependencies: Rust toolchain + Node ≥22.23.
 
 *Original Dec-14 plan said `npm run setup` / `npm run demo` / port 3001 /
 an `AGENTS.md` — superseded: the README is the single source of truth and
@@ -363,7 +365,9 @@ record changed as follows:
 - `fibber-risk` is no longer a spike stub. It is the rule-based scorer of
   §5: signals S1–S4, weights on the contract (`set_weights`), `pause` /
   `unpause` (admin = owner key, plain account signature), rolling
-  `History` (never pruned), read-only `preview` (identical computation —
+  `History` (never pruned — **superseded by the Dec 23 amendment**: persistent
+  per-recipient `SeenRecipient(Address)` entries with TTL refresh on write +
+  a bounded 64-timestamp ring), read-only `preview` (identical computation —
   the UI verdict card), plus views `get_weights`, `is_paused`,
   `payments_in_window`, `was_seen`.
 - `score(amount, recipient, remaining, window_secs)` takes 4 args (was 1):
@@ -382,9 +386,10 @@ record changed as follows:
   veto), record-and-allow repeat recipient (40 → 0 → 30 velocity), and
   paused scorer ⇒ `ScorerUnavailable` ⇒ unpause ⇒ works (§8 test 10).
 - **SPEC §8 is now 16/16.** Workspace tests 28/28 green at the time of this
-  amendment — **30/30 now** (two later additions pin the remaining gate
-  refusals: #3 `MalformedPayment` via negative amount, #11 `InvalidPolicy`
-  via zero-window `set_policy`); wasm builds
+  amendment — **30/30 then, 33/33 now** (two later additions pin the
+  remaining gate refusals: #3 `MalformedPayment` via negative amount, #11
+  `InvalidPolicy` via zero-window `set_policy`; the Dec 23 amendment adds
+  three hybrid-scorer storage tests); wasm builds
   `fibber_account.wasm` 13847 B, `fibber_risk.wasm` 7442 B.
 
 ### Amendment — Dec 15: rail milestone pulled forward; mppx open task RESOLVED
@@ -542,7 +547,9 @@ and the nested lock both ways.
 Server-side only again — contracts untouched, `verify-wasm` parity intact.
 `POST /api/inject` is the only route that spends the shared, daily-capped
 model quota, so it is the only route that is metered
-(`server/src/rate-limit.ts`, in-memory, no new dependency):
+(`server/src/rate-limit.ts`, in-memory, no new dependency). *(Superseded in
+part by the Dec 23 amendment: `/api/charge` and `/api/demo` are now metered
+too.)*
 
 - **per-visitor cooldown** — one live run per IP per minute, keyed on the
   first `X-Forwarded-For` entry (behind Render every request arrives from
@@ -559,3 +566,62 @@ Tests: 12 new (148 server total): cooldown admit/refuse/edge, visitor
 isolation, cap refusal across fresh identities, window slide, refusal
 records nothing, reset, shipped defaults, plus two HTTP-level tests (429
 with `Retry-After`; lock precedence over the limiter).
+
+### Amendment — Dec 23: hybrid scorer state, threshold 50, rate limits
+
+The wallet contract is **not touched** (`fibber_account.wasm` stays
+`6a29b11c…fdd61`); its `__check_auth`, gate order and error codes are
+unchanged. The scorer's "never pruned `History`" (Dec 15 amendment) and its
+later bounded-64 FIFO seen list are both **superseded by a hybrid state
+design**:
+
+- **Seen recipients — persistent, per recipient.** A successful payment
+  writes `DataKey::SeenRecipient(Address) → true` as its own **persistent**
+  entry and refreshes that entry's TTL on write: if remaining TTL is below
+  `SEEN_TTL_THRESHOLD = 17_280` ledgers (~1 day), it extends to
+  `SEEN_TTL_EXTEND_TO = 120_960` ledgers (7 days, the testnet cap). S1 and
+  `was_seen` read this entry. The set grows with distinct recipients, never
+  with payment count; a 65th+ recipient no longer evicts the first. If an
+  entry ever archives after long inactivity, that recipient reads as
+  first-time again — S1 adds +40, which is conservative (raises the score,
+  never lowers it).
+- **Recent payments — bounded FIFO ring of 64 timestamps** in instance
+  storage (`MAX_RECENT_PAYMENTS = 64`). S3 and `payments_in_window` count
+  only ring entries inside the requested window, so storage cannot grow with
+  payment count and `payments_in_window` returns at most 64. The ring is
+  written in the same `score` call, so a vetoed/failed transaction rolls
+  both writes back (no phantom velocity, no phantom seen recipient).
+- **Live threshold 50.** All four `scripts/policy*.json` files and the
+  on-chain demo policy use `risk_threshold: 50` (down from 70; owner
+  `set_policy` tx `d0168f4c…`, re-applied by every arc reset). With weights
+  40/30/30/20 the reachable scores are 0, 30, 40, 50, 60, 70, 80, 90, 100;
+  at 50, a known merchant's near-limit payment (`S2+S4 = 50`) is vetoed too.
+  Wallet boundary tests already pin "at threshold ⇒ refused, one below ⇒
+  allowed" for whatever threshold the policy carries.
+- **Deployment.** Hybrid `fibber_risk.wasm` (`f70e892a…d3c0`, 7,110 B) was
+  uploaded (`0034a03e…`), deployed (`9c9a4971…`) and set on the wallet
+  (`set_scorer` `689344b3…`) on testnet; the earlier scorer (`CAQDU6…`) is
+  historical. `node scripts/verify-wasm.mjs` proves local build == recorded
+  hash == on-chain hash for both contracts.
+- **Rate limiting extended beyond `/api/inject`.** `POST /api/charge`:
+  one payment per visitor per 15 s + 120/hour global. `POST /api/demo`: one
+  arc per visitor per 3 min + 12/hour global. `POST /api/inject` keeps
+  1/min per visitor + 20/hour global. All answer honest `429` +
+  `Retry-After`; the busy lock still answers `409` first.
+- **Completion-anchored cooldown.** Found live: the charge limiter anchored
+  its 15 s cooldown at *admission*, and a payment took 16.3 s, so an
+  immediate second click was admitted. `RateLimiter.mark(ip)` now re-anchors
+  the visitor's cooldown from request **completion** (`/api/charge` calls it
+  in `finally`) without consuming global cap. Verified live: first click
+  PAID, immediate second click `429 Retry-After: 15`.
+
+Tests: contract **30 → 33** — `storage_stays_bounded_across_2000_payments`
+(2,000 calls to the real `score` entrypoint; ring capped at 64; persistent
+entry present; window ages to 0), `seen_recipients_are_remembered_individually_beyond_64`
+(100 distinct recipients all still seen), `seen_recipient_ttl_is_extended_on_write`
+(new entry TTL == 120,960; a later payment refreshes it from below the
+threshold). Server **160 → 165** (`mark` unit test + route coverage).
+`tsc --noEmit` clean; `cargo test` 0 warnings. Live evidence (charge, 429,
+persistent entry `liveUntilLedgerSeq` 6522325, known-merchant preview
+`50 [S2,S4]`, 16/16 arc at threshold 50) is recorded in
+`scripts/DEPLOYMENT.md`.

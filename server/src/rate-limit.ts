@@ -1,15 +1,18 @@
 /**
- * Live-injection rate limiting.
+ * In-memory rate limiting for the public demo buttons.
  *
- * `/api/inject` is the only endpoint that spends the shared, daily-capped
- * model quota, so it is the only endpoint that needs this. Two independent
- * guards, both in-memory (the demo is one process — no store, no config):
+ * Three routes use it: `/api/inject` (spends the shared, daily-capped model
+ * quota), `/api/charge` (signs and submits a payment) and `/api/demo` (runs
+ * the full arc — several payments and owner-admin transactions). Two
+ * independent guards, both in-memory (the demo is one process — no store,
+ * no config):
  *
- *  1. **Per-visitor cooldown** — one live run per IP per cooldown window.
- *     Stops a single visitor from burning the quota in a burst.
- *  2. **Global hourly cap** — at most `hourlyCap` live runs per hour across
- *     *all* visitors. This is the quota protector: it holds even if a client
- *     rewrites its own forwarded address, because it never looks at identity.
+ *  1. **Per-visitor cooldown** — one run per IP per cooldown window.
+ *     Stops a single visitor from burning quota or chain fees in a burst.
+ *  2. **Global hourly cap** — at most `hourlyCap` runs per hour across
+ *     *all* visitors. This is the shared-resource protector: it holds even
+ *     if a client rewrites its own forwarded address, because it never
+ *     looks at identity.
  *
  * Both answer 429 with an honest, human message and a `Retry-After` in
  * seconds — a rate limit is a capacity fact, never dressed up as a refusal
@@ -17,19 +20,35 @@
  * before the scenario, before the lock, before any network call).
  */
 
-/** One live run per visitor per minute — long enough to blunt bursts. */
+/** One live injection per visitor per minute — long enough to blunt bursts. */
 export const INJECT_COOLDOWN_MS = 60_000
 
 /** The demo's shared hourly budget of live runs (quota protection). */
 export const INJECT_HOURLY_CAP = 20
 
-/** Sliding window for the global cap. */
+/** One payment click per visitor per 15 seconds (the chain is shared). */
+export const CHARGE_COOLDOWN_MS = 15_000
+
+/** The demo's shared hourly budget of payment clicks. */
+export const CHARGE_HOURLY_CAP = 120
+
+/** One full-demo arc per visitor per 3 minutes (the arc takes ~2 min). */
+export const DEMO_COOLDOWN_MS = 180_000
+
+/** The demo's shared hourly budget of full-arc runs (each run sends many txs). */
+export const DEMO_HOURLY_CAP = 12
+
+/** Sliding window for every global cap. */
 export const RATE_WINDOW_MS = 3_600_000
 
 export type RateLimitOptions = {
   cooldownMs?: number
   hourlyCap?: number
   windowMs?: number
+  /** Honest sentence for a per-visitor cooldown refusal. */
+  cooldownReason?: string
+  /** Honest sentence for the global hourly-cap refusal. */
+  capReason?: (hourlyCap: number) => string
   /** Injectable clock so tests advance time instead of sleeping. */
   now?: () => number
 }
@@ -41,6 +60,13 @@ export type RateVerdict =
 export type RateLimiter = {
   /** Checks and, only when allowed, records the run. */
   take: (ip: string) => RateVerdict
+  /**
+   * Restarts this visitor's cooldown from now without touching the global
+   * cap. Used when a slow request finishes: the cooldown should count from
+   * completion, not from admission, or a payment slower than its cooldown
+   * would let an immediate retry through.
+   */
+  mark: (ip: string) => void
   /** Forgets everything (tests; a real server runs until the process ends). */
   reset: () => void
 }
@@ -55,6 +81,13 @@ export function createRateLimiter(opts: RateLimitOptions = {}): RateLimiter {
   const hourlyCap = opts.hourlyCap ?? INJECT_HOURLY_CAP
   const windowMs = opts.windowMs ?? RATE_WINDOW_MS
   const now = opts.now ?? Date.now
+  const cooldownReason =
+    opts.cooldownReason ??
+    'one live injection per minute per visitor — the demo shares a single model quota; try again shortly'
+  const capReason =
+    opts.capReason ??
+    ((cap: number) =>
+      `the demo's live-run budget for this hour is used up (${cap} per hour — one shared model quota); try again later`)
 
   const lastRunByIp = new Map<string, number>()
   const runs: number[] = [] // timestamps of admitted runs, ascending
@@ -70,8 +103,7 @@ export function createRateLimiter(opts: RateLimitOptions = {}): RateLimiter {
         return {
           allowed: false,
           retryAfterSec: Math.max(1, Math.ceil(waitMs / 1000)),
-          reason:
-            'one live injection per minute per visitor — the demo shares a single model quota; try again shortly',
+          reason: cooldownReason,
         }
       }
 
@@ -82,7 +114,7 @@ export function createRateLimiter(opts: RateLimitOptions = {}): RateLimiter {
         return {
           allowed: false,
           retryAfterSec: Math.max(1, Math.ceil(waitMs / 1000)),
-          reason: `the demo's live-run budget for this hour is used up (${hourlyCap} per hour — one shared model quota); try again later`,
+          reason: capReason(hourlyCap),
         }
       }
 
@@ -96,6 +128,9 @@ export function createRateLimiter(opts: RateLimitOptions = {}): RateLimiter {
       lastRunByIp.set(ip, t)
       runs.push(t)
       return { allowed: true }
+    },
+    mark(ip: string): void {
+      lastRunByIp.set(ip, now())
     },
     reset(): void {
       lastRunByIp.clear()

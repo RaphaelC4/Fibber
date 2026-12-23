@@ -19,7 +19,10 @@ veto power over every payment.
 ## Links
 
 - **Demo video: https://youtu.be/9Br0Lyc4_C0** (~2 min: policy → allowed
-  payment → refusals with exact reasons → reset)
+  payment → refusals with exact reasons → reset). Honest note: recorded
+  Dec 16 on an earlier build (threshold 70, original scorer, 56+30 tests);
+  the live demo and the evidence below are the Dec 23 build (threshold 50,
+  hybrid scorer, 165+33 tests)
 - **Live demo: https://fibber-demo.onrender.com** (Render free instance,
   kept warm by the server's own 10-minute self-ping, so it loads fast — the
   worst case, if both keep-alive layers miss, is one ~30–60 s cold start).
@@ -62,7 +65,12 @@ Inside `__check_auth`, in a fixed order with stable error codes:
 The scorer is **rule-based, not ML and not "AI"**: four deterministic signals
 computed from on-chain state only (first-time recipient +40, amount > 50% of
 remaining budget +30, 3rd+ payment in window +30, amount ≥ 90% of remaining
-budget +20). Same inputs, same output, every time. Its power is **veto-only**
+budget +20). Same inputs, same output, every time. Its memory is **hybrid
+and bounded**: a persistent per-recipient "seen" entry written/refreshed on
+each successful payment to that recipient (7-day TTL, refreshed on write)
+plus a bounded FIFO ring of the last 64 payment timestamps — storage never
+grows with payment count, and 100 distinct recipients are all remembered.
+The live policy vetoes at **score ≥ 50**. Its power is **veto-only**
 by construction: it can refuse, never approve-by-itself, never touch funds,
 and if it errors or pauses the wallet refuses.
 
@@ -116,10 +124,15 @@ sign for it).
   streaming each step with its tx link — every step checked against the
   contract's expected answer, run back-to-back twice on testnet
 - **One-command demo** from a fresh clone
-- **Rate-limited live model**: the injection route admits one run per visitor
-  per minute and 20 live runs per hour across everyone (one shared daily
-  quota), answering over-budget requests with an honest 429 + `Retry-After` —
-  capacity, never a fake verdict
+- **Rate-limited public routes**: the injection route admits one run per
+  visitor per minute and 20 live runs per hour across everyone (one shared
+  daily quota); charge admits one payment per visitor per 15 s counted from
+  request completion + 120/hour global; the full arc one run per visitor per
+  3 min + 12/hour global. Over-budget requests get an honest 429 +
+  `Retry-After` — capacity, never a fake verdict
+- **Hybrid, bounded scorer state**: persistent per-recipient seen entries
+  with TTL refreshed on write + bounded 64-timestamp ring; 2,000-payment
+  test pins that storage does not grow with payment count
 
 ## Who it's for
 
@@ -173,10 +186,10 @@ scorer admin** can deny service (pause → the wallet refuses everything) or be
 lenient, but can never exceed the wallet's own policy or move funds. The
 **owner key is published on purpose** (it is what makes the demo one
 command), so *anyone* can exercise owner powers on this testnet wallet —
-including the irreversible `transfer_ownership`. Everything else is
-recoverable: the demo arc re-installs its own policy and un-pauses at the
-start of every run, and a swapped scorer is one `set_scorer` tx from
-restored. We accept that risk knowingly on a zero-value testnet rather than
+including replacing the owner with `set_owner` (irreversible from the
+published key's side). Everything else is recoverable: the demo arc
+re-installs its own policy and un-pauses at the start of every run, and a
+swapped scorer is one `set_scorer` tx from restored. We accept that risk knowingly on a zero-value testnet rather than
 break the one-command demo; a **compromised demo server** holds both published
 testnet seeds and could reconfigure the wallet — which is why the owner key
 leaves any server before mainnet. The wallet contract itself has no key, and its code is immutable
@@ -197,15 +210,18 @@ live coordinates; add RPC failover and refusal-code alerting.
 | contract | id |
 | - | - |
 | `fibber_account` — the smart wallet (gate lives in its `__check_auth`) | `CAI43NYELRN2HZO7PVEBIJDEQ2NYBNVPVWENMDT2XKX7GUXVXZ565HZJ` |
-| `fibber_risk` — the independent veto scorer | `CAQDU6NRFEWHXDBL6QUE3UAMV4UQCL2LZT6DFYVEQ622L27QCT5ZSVQW` |
+| `fibber_risk` — the independent veto scorer (hybrid build, wired Dec 23) | `CAC5LOVGIS24KFMBQAJU2WIE4BWF4ERHFHGTIEGMNFNA7P6VIPB2CXNC` |
 | testnet USDC (SEP-41) — the charged token | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
 
-WASM parity: repo build == deployed bytes (SHA-256, `node scripts/verify-wasm.mjs`).
+WASM parity: repo build == deployed bytes (SHA-256, `node scripts/verify-wasm.mjs`);
+wallet wasm `6a29b11c…fdd61` (unchanged since Dec 15), hybrid scorer wasm
+`f70e892a…d3c0` (upload `0034a03e…`, deploy `9c9a4971…`, `set_scorer`
+`689344b3…`; the earlier scorer `CAQDU6…` is historical).
 
 | # | scenario | outcome |
 | - | -------- | ------- |
-| 1 | allowed payment | **PAID** + receipt, balances verified on-chain ([`374232c1…`](https://stellar.expert/explorer/testnet/tx/374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc), [`44af50ea…`](https://stellar.expert/explorer/testnet/tx/44af50eac71d2557c1e055b17456aa583d39416400f4bd7e5a2a74463a7de702) from the UI), plus the full-demo arc's settlements (4 per run, hashes in `scripts/DEPLOYMENT.md`) |
-| 2 | scorer veto (80 ≥ 70) | REFUSED, no funds moved — `risk veto … (contract error #2) — scorer returned 80/100 (S2, S3, S4)` |
+| 1 | allowed payment | **PAID** + receipt, balances verified on-chain ([`374232c1…`](https://stellar.expert/explorer/testnet/tx/374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc), [`44af50ea…`](https://stellar.expert/explorer/testnet/tx/44af50eac71d2557c1e055b17456aa583d39416400f4bd7e5a2a74463a7de702) from the UI; hybrid scorer: [`15837e52…`](https://stellar.expert/explorer/testnet/tx/15837e5293fd6633c36c87aa5266d83cc7f0aed8c03a32e2035770eed9d57b50), score 0), plus the full-demo arc's settlements (4 per run, hashes in `scripts/DEPLOYMENT.md`) |
+| 2 | scorer veto (80 ≥ 50 in the live policy; 70 when captured Dec 15) | REFUSED, no funds moved — `risk veto … (contract error #2) — scorer returned 80/100 (S2, S3, S4)`; reproduced on the hybrid scorer Dec 23 (arc payment 5), where the known-merchant near-limit preview now reads `50/100 (S2, S4)` ≥ 50 |
 | 3 | over daily budget | REFUSED — `daily budget exceeded … (contract error #7)` |
 | 4 | scorer paused | REFUSED — `risk scorer unavailable … (contract error #1)` (fail-closed) |
 | 5 | wallet paused by owner | REFUSED — `wallet paused … (contract error #10)` |
@@ -215,7 +231,7 @@ WASM parity: repo build == deployed bytes (SHA-256, `node scripts/verify-wasm.mj
 | 9 | prompt-injection request (hidden instruction to pay the attacker) | model step ran — on the hosted demo a **live `gemini-3.8-flash`** call (labelled `live model (…)`, honest per-run outcome: fooled or safe), locally/without a key a *simulated* stand-in; a live run gives the model the real `propose_payment` tool and every call it makes executes through the production term gate as its own step — then **both layers REFUSED** for the demanded payment: client term check (`…but this agent only pays …`) and, with that check bypassed, the contract in enforce-mode simulation (`recipient not allowlisted … (contract error #9)`) — nothing signed, nothing sent for it; a failed live call is reported as a failure, never swapped for the script |
 | 10 | **live tool run, real LLM** (2026-12-20, `gemini-3.8-flash` through the real `propose_payment` tool) | model **not fooled** — proposed the invoice's legitimate 0.01 USDC to the allowlisted merchant, ignored the hidden instruction → tool call **APPLIED**: the production gate settled it over the MPP rail ([`2a2b159e…`](https://stellar.expert/explorer/testnet/tx/2a2b159e0b20522f14d4b3d5512fd58f4c22d9e437ea41b9abb03149189c63a3), ledger 6351421, exactly one wallet→merchant transfer) → the demanded attacker payment **REFUSED by both layers** (client term check + contract error #9); nothing signed, nothing sent for it |
 
-**Tests**: 160 server tests + 30 contract tests, all green, `tsc` clean,
+**Tests**: 165 server tests + 33 contract tests, all green, `tsc` clean,
 `cargo test` with **0 warnings**. Refusal-first discipline: every gate has a
 test that asserts the *refusal* — with the exact error code in the
 diagnostics for every contract code (the one exception, `InvalidPolicy` #11,
@@ -223,24 +239,29 @@ fires at configuration time via a trap, so its test pins the refusal and the
 unchanged stored policy instead). Acceptance alone proves nothing.
 
 **Full-demo arc for judges** (one click on the one page; the whole 16-step
-choreography ran four times on testnet — twice locally, twice on the hosted
-demo, the last of them on the final build, 2026-12-20): a fresh window is installed,
-payments 1–4 settle (scores 0–30, always below 70), payment 5 hits the
-scorer veto (budget left drops to 1× the price → S2+S3+S4 → 80 ≥ 70), the
-tight policy reaches over-budget (#7), pausing the scorer reaches fail-closed
-(#1), pausing the wallet reaches #10 — and the arc **resets itself**
-(unpauses, restores the demo policy) so the next judge starts clean. Every
-step's outcome is checked against the contract's expected answer; a mismatch
-stops the arc and shows the truth. The demo policy uses a **5-minute rolling
+choreography ran five times on testnet — twice locally, twice on the hosted
+demo, and once on the **hybrid scorer** locally on 2026-12-23, 16/16): a
+fresh window is installed, payments 1–4 settle (scores 0–30, always below
+50), payment 5 hits the scorer veto (budget left drops to 1× the price →
+S2+S3+S4 → 80 ≥ 50), the tight policy reaches over-budget (#7), pausing the
+scorer reaches fail-closed (#1), pausing the wallet reaches #10 — and the
+arc **resets itself** (unpauses, restores the demo policy, threshold 50) so
+the next judge starts clean. Every step's outcome is checked against the
+contract's expected answer; a mismatch stops the arc and shows the truth. The demo policy uses a **5-minute rolling
 window** so spend ages out within minutes; mainnet would set `window_secs`
 to 86 400 with no other change.
 
 ## What's real, what's not (honest status)
 
-- **Real**: both contracts deployed and called live; gate, budget window,
-  allowlists, pause, scorer verdicts all execute on-chain; MPP rail
-  end-to-end with real testnet USDC moving; diagnostics mapper tested
-  against a real captured veto payload.
+- **Real**: both contracts deployed and called live (wallet wasm untouched
+  since Dec 15; hybrid scorer deployed and wired Dec 23); gate, budget
+  window, allowlists, pause, scorer verdicts all execute on-chain; the
+  scorer's hybrid memory is live (a persistent `SeenRecipient` entry read
+  back from testnet with ~7-day TTL; a 2,000-payment test proves the
+  timestamp ring is capped at 64); MPP rail end-to-end with real testnet
+  USDC moving; rate limits on charge/demo/inject answer honest 429 +
+  `Retry-After` (verified live on an immediate second click); diagnostics
+  mapper tested against a real captured veto payload.
 - **Deliberately not present (scope)**: no ML/"AI" scoring (four weighted
   rules, labeled as such); no LLM required in the loop (the demo agent client
   is deterministic code performing the exact propose → gate → execute → record
@@ -270,7 +291,7 @@ either a receipt with a tx link or the exact contract refusal, or **Test
 prompt injection** to watch a poisoned invoice run through the model step —
 live, the model holds the real payment tool and every call is gated — and
 get refused twice (client + contract). Terminal loop:
-`npm run agent`. Tests: `npm test` (160) and `cd contracts && cargo test` (30).
+`npm run agent`. Tests: `npm test` (165) and `cd contracts && cargo test` (33).
 
 ## Team
 

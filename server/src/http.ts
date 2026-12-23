@@ -14,7 +14,15 @@ import { PROPOSE_PAYMENT_FUNCTION } from './tools.js'
 import { runFullDemo } from './arc.js'
 import { startKeepAwake, KEEP_AWAKE_INTERVAL_MS } from './keep-awake.js'
 import { startTtlKeeper, TTL_KEEPER_INTERVAL_MS, TTL_MIN_REMAINING_LEDGERS } from './ttl-keeper.js'
-import { createRateLimiter, INJECT_COOLDOWN_MS, INJECT_HOURLY_CAP } from './rate-limit.js'
+import {
+  createRateLimiter,
+  INJECT_COOLDOWN_MS,
+  INJECT_HOURLY_CAP,
+  CHARGE_COOLDOWN_MS,
+  CHARGE_HOURLY_CAP,
+  DEMO_COOLDOWN_MS,
+  DEMO_HOURLY_CAP,
+} from './rate-limit.js'
 import { getPolicy, getWeights, previewVerdict, spentInWindow } from './views.js'
 
 /**
@@ -42,10 +50,25 @@ const RESOURCE_DESCRIPTION = 'Fibber demo resource'
  */
 const locks = { charging: false, arc: false, inject: false }
 
-// The live-injection limiter: one run per visitor per minute plus a global
-// hourly cap, both checked before the scenario spends a drop of quota.
-// Module-level like `locks`, so tests can reset it through `__internals`.
+// The rate limiters: a per-visitor cooldown plus a global hourly cap, both
+// checked before the route spends quota, signs a payment, or sends the arc's
+// many transactions. Module-level like `locks`, so tests reset them through
+// `__internals`.
 const injectRate = createRateLimiter()
+const chargeRate = createRateLimiter({
+  cooldownMs: CHARGE_COOLDOWN_MS,
+  hourlyCap: CHARGE_HOURLY_CAP,
+  cooldownReason: `one payment per ${CHARGE_COOLDOWN_MS / 1000} seconds per visitor — the demo shares one testnet wallet; try again shortly`,
+  capReason: (cap) =>
+    `the demo's payment budget for this hour is used up (${cap} per hour — one shared testnet wallet); try again later`,
+})
+const demoRate = createRateLimiter({
+  cooldownMs: DEMO_COOLDOWN_MS,
+  hourlyCap: DEMO_HOURLY_CAP,
+  cooldownReason: `one full demo per ${DEMO_COOLDOWN_MS / 60_000} minutes per visitor — the arc takes ~2 minutes and changes shared on-chain state; try again shortly`,
+  capReason: (cap) =>
+    `the demo's full-arc budget for this hour is used up (${cap} per hour — one shared testnet wallet); try again later`,
+})
 
 export interface App {
   cfg: Config
@@ -119,11 +142,23 @@ export function createApp(config?: Config): App {
       if (req.method === 'POST' && path === '/api/charge') {
         if (locks.charging || locks.arc || locks.inject)
           return json(res, 409, { error: 'a payment, the demo arc, or the injection scenario is already in flight' })
+        // Capacity guard: state (409) is checked before capacity (429), and
+        // a refused click costs nothing. Honest 429 + Retry-After.
+        const visitor = clientIp(req)
+        const rate = chargeRate.take(visitor)
+        if (!rate.allowed) {
+          await drainBody(req)
+          res.setHeader('Retry-After', String(rate.retryAfterSec))
+          return json(res, 429, { error: rate.reason })
+        }
         locks.charging = true
         try {
           const result = await chargeResource(cfg, server, `http://127.0.0.1:${cfg.port}/api/paid`)
           return json(res, 200, result)
         } finally {
+          // A payment takes seconds; anchor the next click's cooldown to
+          // when this one finished so an immediate retry is still a 429.
+          chargeRate.mark(visitor)
           locks.charging = false
         }
       }
@@ -142,6 +177,14 @@ export function createApp(config?: Config): App {
             error:
               'the full demo needs OWNER_SECRET in the environment (it is in the published .env.testnet — copy it to .env)',
           })
+        // Capacity guard after the state/config gates: a refused click costs
+        // nothing and never runs half the arc. Honest 429 + Retry-After.
+        const rate = demoRate.take(clientIp(req))
+        if (!rate.allowed) {
+          await drainBody(req)
+          res.setHeader('Retry-After', String(rate.retryAfterSec))
+          return json(res, 429, { error: rate.reason })
+        }
 
         locks.arc = true
         try {
@@ -550,7 +593,7 @@ async function proposePayment(
 }
 
 /** Exposed for tests: the in-flight locks the 409 gates read, and the tool. */
-export const __internals = { locks, injectRate, proposePayment: proposePaymentCore }
+export const __internals = { locks, injectRate, chargeRate, demoRate, proposePayment: proposePaymentCore }
 
 // Only start a server when executed directly, so tests can import the factory.
 // `pathToFileURL` handles Windows paths (`file:///C:/…`), which a hand-built
@@ -591,5 +634,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   console.log(
     `[fibber] inject rate limit: 1 live run per visitor per ${Math.round(INJECT_COOLDOWN_MS / 60000)} min, ${INJECT_HOURLY_CAP}/hour global`,
+  )
+  console.log(
+    `[fibber] charge rate limit: 1 payment per visitor per ${CHARGE_COOLDOWN_MS / 1000}s, ${CHARGE_HOURLY_CAP}/hour global`,
+  )
+  console.log(
+    `[fibber] demo rate limit: 1 full arc per visitor per ${DEMO_COOLDOWN_MS / 60000} min, ${DEMO_HOURLY_CAP}/hour global`,
   )
 }
