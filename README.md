@@ -17,7 +17,7 @@
 - **Who can move money** — only a payment that passes that on-chain gate. A stolen agent key can only propose allowlisted payments inside the remaining budget; the owner sets policy, pauses, or swaps the scorer. The wallet contract has no key.
 - **What's live (testnet only, no real funds)** — wallet `CAI43…565HZJ` (wasm untouched since Dec 15) + hybrid scorer `CAC5…B2CXNC`; one-click 16-step self-resetting arc; prompt-injection test; MCP endpoint `POST /mcp`.
 - **Try it** — [fibber-demo.onrender.com](https://fibber-demo.onrender.com) → **Run full demo**, or locally: `git clone … && cd fibber/server && cp .env.testnet .env && npm install && npm start`.
-- **Verify it** — `npm test` → **165/165** · `cd contracts && cargo test` → **33/33** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo. Every refusal gate has a test that proves the *refusal*.
+- **Verify it** — `npm test` → **168/168** · `cd contracts && cargo test` → **33/33** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo. Every refusal gate has a test that proves the *refusal*.
 - **Honest scope** — the scorer is deterministic arithmetic: **not ML, not "AI"**. The injection scenario calls a live LLM only when a key is configured (labelled by model name); otherwise it runs an explicitly labelled *simulated* stand-in. No mainnet, no other chains.
 
 A Stellar smart account (Soroban contract) where a **human sets a spending
@@ -46,7 +46,7 @@ everywhere: an error is a refusal, never a pass.
 | ---- | --- |
 | run it | `git clone https://github.com/RaphaelC4/Fibber fibber && cd fibber/server && cp .env.testnet .env && npm install && npm start` |
 | watch it | [~2-min demo video](https://youtu.be/9Br0Lyc4_C0) — policy → allowed payment → refusals with exact reasons → self-reset |
-| tests | `npm test` → **165/165** · `cd contracts && cargo test` → **33/33** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo (needs the [Stellar CLI](https://developers.stellar.org/docs/tools/stellar-cli/install-cli)) |
+| tests | `npm test` → **168/168** · `cd contracts && cargo test` → **33/33** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo (needs the [Stellar CLI](https://developers.stellar.org/docs/tools/stellar-cli/install-cli)) |
 | contracts (testnet) | wallet `CAI43NYELRN2HZO7PVEBIJDEQ2NYBNVPVWENMDT2XKX7GUXVXZ565HZJ` · scorer `CAC5LOVGIS24KFMBQAJU2WIE4BWF4ERHFHGTIEGMNFNA7P6VIPB2CXNC` · test USDC `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
 | example txs | [payment settled `374232c1…`](https://stellar.expert/explorer/testnet/tx/374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc) · [gate failure committed on-ledger `ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5) · every other hash in [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md) |
 
@@ -382,7 +382,7 @@ reads as first-time again (S1 = +40, conservative: it raises the score,
 never lowers it). A 2,000-payment contract test pins the ring at 64 with the
 persistent entry still present and the window aging to 0; another proves
 100 distinct recipients are all remembered beyond 64; a third proves the TTL
-refresh on write. Tests: **33** contract (23 wallet + 10 scorer), **165**
+refresh on write. Tests: **33** contract (23 wallet + 10 scorer), **168**
 server, `tsc` clean, 0 warnings.
 
 **After a veto: escalation is policy-level, not payment-level.** A veto is
@@ -541,7 +541,7 @@ mistakable for "paid".
 - **a minimal MCP endpoint**: `POST /mcp` (streamable-HTTP, `initialize` /
   `tools/list` / `tools/call propose_payment`) runs the same agent client as
   `POST /api/charge` — same exposure, same refusals, no extra auth
-- **165 server tests** (refusal-first: every gate has a test that proves
+- **168 server tests** (refusal-first: every gate has a test that proves
   *refusal*, not just acceptance) + **33 contract tests** — all green
 - the diagnostics mapper (tests use a real captured veto payload)
 
@@ -582,7 +582,7 @@ baseline") and every commit since is dated inside the window
 | Dec 18 (later) | demo-run protection (waiting state on 409), 3-merchant demo policy + policy-level escalation framing, **tool-calling agent**: a live model now runs the real `propose_payment` tool through the gate, every call visible as its own step — 125+30 tests green |
 | Dec 20 | live tool-run proof with a real `gemini-3.8-flash` (tx [`2a2b159e…`](https://stellar.expert/explorer/testnet/tx/2a2b159e0b20522f14d4b3d5512fd58f4c22d9e437ea41b9abb03149189c63a3)), amount-display + `thought_signature` fixes, keep-alive self-ping, contract IDs + proof tx in the submission text, live-model rate limiting — 148+30 tests green |
 | Dec 22 | hosted demo healed after its persistent contract entries archived (restore tx [`ea368781…`](https://stellar.expert/explorer/testnet/tx/ea36878141ad2352751d4069f7c7c9bd34e7917c20f52a8fbf7d421f9b7c7cd9), fee 7.63 XLM paid by the agent key); hourly **TTL keeper** added (hosted-only, agent-signed) and proven on-chain (extend tx [`51b9f246…`](https://stellar.expert/explorer/testnet/tx/51b9f246d27ed19724e6ea753e310d14a4a920d563a3838f2d5c8e77f7d56794), `liveUntil` 6509346 → 6509738); real README PAID/REFUSED screenshots captured from the live page — 160+30 tests green |
-| Dec 23 | **hybrid scorer** deployed and wired (persistent per-recipient seen entries with 7-day TTL refreshed on write + bounded 64-timestamp ring; wallet wasm untouched; upload [`0034a03e…`](https://stellar.expert/explorer/testnet/tx/0034a03e706433ce7a75235a59f494d276b62bb788e6c0ef34b0b1310831cb75), deploy [`9c9a4971…`](https://stellar.expert/explorer/testnet/tx/9c9a497122d289c90ac9eb90c6f9f3019396b3852c24138306e6b9b4f047dae6), set_scorer [`689344b3…`](https://stellar.expert/explorer/testnet/tx/689344b307c8523bfe07f3df0e846d6b23146b709aa64eb099c73a22d43255dc)); threshold **50**; completion-anchored charge cooldown + `/api/demo` limiter; live 2,000-payment bounded test; local charge/429/arc 16/16 verified — **165+33 tests green** |
+| Dec 23 | **hybrid scorer** deployed and wired (persistent per-recipient seen entries with 7-day TTL refreshed on write + bounded 64-timestamp ring; wallet wasm untouched; upload [`0034a03e…`](https://stellar.expert/explorer/testnet/tx/0034a03e706433ce7a75235a59f494d276b62bb788e6c0ef34b0b1310831cb75), deploy [`9c9a4971…`](https://stellar.expert/explorer/testnet/tx/9c9a497122d289c90ac9eb90c6f9f3019396b3852c24138306e6b9b4f047dae6), set_scorer [`689344b3…`](https://stellar.expert/explorer/testnet/tx/689344b307c8523bfe07f3df0e846d6b23146b709aa64eb099c73a22d43255dc)); threshold **50**; completion-anchored charge cooldown + `/api/demo` limiter; live 2,000-payment bounded test; local charge/429/arc 16/16 verified — then an incident found and fixed two real defects (the wallet's testnet balance had been spent down to 0 by 100 settled payments, and a token error was displayed as the wallet's pause): wallet re-funded 5 USDC [`4d9bc3b1…`](https://stellar.expert/explorer/testnet/tx/4d9bc3b145a21456a8c472b87db5ac134e855d54c5827acd15923f9f84a62ced), refusal attribution fixed (gate reasons only for the wallet's own errors; neutral pre-sign prefix), hosted arc rerun **16/16** and **hosted live proof landed** (`proof-SAFE`, payment [`e586395c…`](https://stellar.expert/explorer/testnet/tx/e586395cc261e9852e51d8ea9ce794dc90abb294772715ba4d9a8bef46620858)) — **168+33 tests green** |
 
 No prior work is claimed as hackathon work: everything in this repo was
 committed during the window, and `git log` proves it.
@@ -592,7 +592,7 @@ committed during the window, and `git log` proves it.
 ## Tests
 
 ```sh
-cd server && npm test && npm run typecheck   # 165/165, tsc clean
+cd server && npm test && npm run typecheck   # 168/168, tsc clean
 cd contracts && cargo test                  # 33/33 (23 wallet + 10 scorer)
 node scripts/verify-wasm.mjs                # deployed wasm == fresh build == repo
 ```

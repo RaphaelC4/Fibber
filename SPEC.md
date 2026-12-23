@@ -266,7 +266,7 @@ and click **Run full demo**. Or locally: `git clone` → `cd fibber/server` → 
 (published testnet creds, on purpose) → `npm install` → `npm start` → open
 `http://localhost:8787` and click **Run full demo** (whole arc + self-reset;
 single loop: **Run agent payment**; terminal loop: `npm run agent`; admin:
-`npm run admin`). Tests: `npm test` (**165** today; 148 when this section was
+`npm run admin`). Tests: `npm test` (**168** today; 148 when this section was
 written) and `cd contracts && cargo test` (**33** today; 30 then). Two
 dependencies: Rust toolchain + Node ≥22.23.
 

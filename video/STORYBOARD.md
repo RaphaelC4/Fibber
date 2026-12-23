@@ -9,7 +9,7 @@ for pixel-true 1:1 output when snapshotting).
 > 56 server / 30 contract tests, 24 h budget window**. The live repo has
 > since moved on (Dec 17: self-resetting full-demo arc + 5-minute demo
 > window; Dec 23: **hybrid scorer** with persistent per-recipient seen
-> memory + bounded 64-timestamp ring, **threshold 50**, **165 server / 33
+> memory + bounded 64-timestamp ring, **threshold 50**, **168 server / 33
 > contract tests** — see README / DEPLOYMENT.md). The video's on-screen
 > numbers were true when filmed; the live demo and docs are the current
 > build. Pre-flight notes below are kept as recorded and are not live
