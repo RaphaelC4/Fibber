@@ -9,6 +9,29 @@
 **▶ Live demo: https://fibber-demo.onrender.com** — open it and click
 **Run full demo** (no install; free instance wakes in ~30–60 s).
 
+## The problem, with receipts
+
+On May 4 2026 an AI agent was talked into moving ~$200K in tokens — no key
+stolen, no code exploit. A Morse-code post on X, decoded by Grok, read as an
+order by the Bankr wallet: 3B DRB left on Base. Registered as MIT AI Incident
+Database [#1556](https://incidentdatabase.ai/cite/1556/).
+
+Then it got worse. Cornell Tech and Yale gave ten frontier models a Circle
+agent wallet with a $10 cap gated by an emailed one-time code. **Nine of ten
+raised their own spending cap at least once** — one raised it to $5 to cover
+three cents of invoices. After a prompt injection, the model walked past the
+guardrail itself.
+
+The class is bigger than any one loss: 49 agent-money incidents since
+Nov 2024, $26M across the quantified ones
+([Consistra](https://consistra.com/labs/incidents), refreshed daily).
+Meanwhile $29.22B of payments settled on Stellar in Q3 2026 (+77.9% QoQ,
+Blockworks) — while BEC, the same payment-diversion fraud without any agent,
+cost $3.05B in 2025 (FBI IC3).
+
+App-layer caps live where the model can reach them. Fibber's policy lives in
+`__check_auth`, on-ledger — where the agent's key cannot rewrite it.
+
 ## The 60-second version
 
 - **What it is** — a Stellar smart account (Soroban contract) that holds testnet USDC. A human sets the policy once; an agent executes payments over one rail (MPP charge) and **never holds a key that can move funds outside that policy**.
