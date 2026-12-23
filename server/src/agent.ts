@@ -183,7 +183,7 @@ async function createCredential(
   const simulation = await server.simulateTransaction(unsigned, undefined, 'enforce')
   if (!rpc.Api.isSimulationSuccess(simulation)) {
     const raw = rpc.Api.isSimulationError(simulation) ? simulation.error : 'simulation returned no result'
-    refuse(`the wallet refused this payment before it was signed: ${mapSimulationFailure(raw, simulation, cfg.wallet)}`)
+    refuse(`the payment was refused before it was signed: ${mapSimulationFailure(raw, simulation, cfg.wallet)}`)
   }
 
   const prepared = rpc.assembleTransaction(unsigned, simulation).build()

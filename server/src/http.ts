@@ -537,7 +537,7 @@ async function proposePaymentCore(
       } as Parameters<typeof assertTerms>[1])
     } catch (error) {
       if (error instanceof AgentRefusal) {
-        const text = `the wallet refused this payment before it was signed: ${error.message}`
+        const text = `the payment was refused before it was signed: ${error.message}`
         return { outcome: 'REFUSED', reason: text, text }
       }
       const text = `the term gate failed unexpectedly: ${error instanceof Error ? error.message : String(error)}`
@@ -569,7 +569,7 @@ async function proposePaymentCore(
     if (result.status === 0)
       return {
         outcome: 'REFUSED',
-        reason: `the wallet refused this payment before it was signed: ${result.reason ?? 'no reason given'}`,
+        reason: `the payment was refused before it was signed: ${result.reason ?? 'no reason given'}`,
         text,
       }
     return { outcome: 'FAILED', reason: `the payment did not settle: ${result.reason ?? 'no reason given'}`, text }

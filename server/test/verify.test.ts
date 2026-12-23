@@ -432,10 +432,78 @@ describe('mapSimulationFailure: the host masks the veto, diagnostics tell the tr
 
   it('falls back to the raw error string when there are no diagnostics', () => {
     assert.match(mapSimulationFailure(RAW, { error: RAW }, WALLET), /simulation refused the payment/)
-    assert.match(
-      mapSimulationFailure('host invocation failed: Error(Contract, #10)', { error: 'x' }, WALLET),
-      /wallet paused/,
+    // A raw contract code alone never says which contract produced it — the
+    // token's #10 and the wallet's #10 are the same number — so it must not
+    // be rendered as the wallet's pause.
+    const neutral = mapSimulationFailure('host invocation failed: Error(Contract, #10)', { error: 'x' }, WALLET)
+    assert.match(neutral, /contract error #10/)
+    assert.doesNotMatch(neutral, /wallet paused/)
+  })
+})
+
+describe('mapSimulationFailure: only the wallet’s own error earns a wallet gate reason', () => {
+  const WALLET = 'CAI43NYELRN2HZO7PVEBIJDEQ2NYBNVPVWENMDT2XKX7GUXVXZ565HZJ'
+  const USDC = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA'
+  const RAW = 'HostError: Error(Contract, #10)'
+
+  /** The scorer ran and passed (score 0 < 50); the gate never refused. */
+  const scorePassed = {
+    event: {
+      contract_id: WALLET,
+      type: 'diagnostic',
+      body: {
+        v0: {
+          topics: [{ symbol: 'fn_return' }, { symbol: 'score' }],
+          data: { map: [{ key: { symbol: 'reasons' }, val: { vec: [] } }, { key: { symbol: 'score' }, val: { u32: 0 } }] },
+        },
+      },
+    },
+  }
+
+  /** The token’s own error event, captured from the Dec 23 balance-exhausted run. */
+  function tokenError(topic: unknown, data: unknown) {
+    return {
+      event: {
+        contract_id: USDC,
+        type: 'diagnostic',
+        body: { v0: { topics: [{ symbol: 'error' }, topic], data } },
+      },
+    }
+  }
+  const tokenWords = { vec: [{ string: 'balance is not sufficient to spend' }, { i128: '100000' }] }
+
+  it('shows the token’s refusal, not the wallet’s pause, when the token carries the code', () => {
+    const mapped = mapSimulationFailure(RAW, { error: RAW, events: [scorePassed, tokenError({ error: { contract: 10 } }, tokenWords)] }, WALLET)
+    assert.match(mapped, /balance is not sufficient to spend/)
+    assert.match(mapped, /\(contract error #10\)/)
+    assert.doesNotMatch(mapped, /wallet paused/)
+    // The scorer passed — naming its score next to a token failure would
+    // imply the verdict caused the refusal.
+    assert.doesNotMatch(mapped, /scorer returned/)
+  })
+
+  it('shows the token’s refusal even when its event carries no numeric code', () => {
+    const mapped = mapSimulationFailure(
+      RAW,
+      { error: RAW, events: [scorePassed, tokenError({ error: { auth: 'invalid_action' } }, tokenWords)] },
+      WALLET,
     )
+    assert.match(mapped, /balance is not sufficient to spend/)
+    assert.match(mapped, /\(contract error #10\)/)
+    assert.doesNotMatch(mapped, /wallet paused/)
+  })
+
+  it('still names the wallet’s own gate when the wallet emitted the error', () => {
+    const walletError = {
+      event: {
+        contract_id: WALLET,
+        type: 'diagnostic',
+        body: { v0: { topics: [{ symbol: 'error' }, { error: { contract: 7 } }], data: { string: 'escalating frame-exit' } } },
+      },
+    }
+    const mapped = mapSimulationFailure(RAW, { error: RAW, events: [walletError] }, WALLET)
+    assert.match(mapped, /daily budget exceeded/)
+    assert.match(mapped, /\(contract error #7\)/)
   })
 })
 

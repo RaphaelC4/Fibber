@@ -64,8 +64,12 @@ export function epochSeconds(): number {
 
 /** What one failed simulation really said, recovered from diagnostics. */
 export interface SimulationFailure {
-  /** The wallet's own contract error code (`Error(Contract, #n)`), if any. */
+  /** The refusing contract's error code (`Error(Contract, #n)`), if any. */
   code?: number
+  /** True only when that error event was emitted by the wallet itself. */
+  fromWallet?: boolean
+  /** The refusing contract's own words, from its error event. */
+  message?: string
   /** Score the scorer returned in the same simulation, when it ran. */
   score?: number
   /** Reasons the scorer attached to that score. */
@@ -86,6 +90,7 @@ export function failureFromEvents(simulation: unknown, wallet?: string): Simulat
   if (!Array.isArray(events)) return {}
 
   const errors: { contractId?: string; code: number }[] = []
+  const messages: { contractId?: string; message: string }[] = []
   let score: number | undefined
   let reasons: string[] | undefined
 
@@ -104,6 +109,14 @@ export function failureFromEvents(simulation: unknown, wallet?: string): Simulat
     const data = v0?.data
 
     if (topics[0]?.symbol === 'error') {
+      // The event's own words when the contract attached any: either a bare
+      // `{string}` or a vec whose first string is the message (the token's
+      // "balance is not sufficient to spend", for example).
+      let message: string | undefined
+      if (typeof data?.string === 'string') message = data.string
+      else if (Array.isArray(data?.vec))
+        message = data.vec.find((item: any) => typeof item?.string === 'string')?.string
+      if (message !== undefined) messages.push({ contractId, message })
       const collect = (err: any) => {
         if (err && typeof err.contract === 'number') errors.push({ contractId, code: err.contract })
       }
@@ -124,14 +137,28 @@ export function failureFromEvents(simulation: unknown, wallet?: string): Simulat
   // repeats it. Prefer the entry emitted by the wallet itself.
   const own = wallet ? errors.filter((e) => e.contractId === wallet) : []
   const chosen = own.length ? own[own.length - 1] : errors.length ? errors[errors.length - 1] : undefined
-  return chosen ? { code: chosen.code, score, reasons } : { score, reasons }
+  // The wallet's own message is host escalation noise ("escalating … frame-exit
+  // to Err"); a message from any *other* contract on the route is that
+  // contract's actual refusal text and is safe to show.
+  const others = messages.filter((m) => m.contractId !== wallet)
+  const message = others.length ? others[others.length - 1].message : undefined
+  return {
+    ...(chosen ? { code: chosen.code, fromWallet: Boolean(wallet) && chosen.contractId === wallet } : {}),
+    ...(message !== undefined ? { message } : {}),
+    score,
+    reasons,
+  }
 }
 
 /**
  * Maps a failed simulation to the refusal a judge should see.
  *
- * Diagnostic events first (they carry the wallet's exact contract error even
- * when the host masks it as an auth failure), then the raw error string.
+ * Diagnostic events first (they carry the exact contract error even when the
+ * host masks it as an auth failure), then the raw error string. A gate reason
+ * from `GATE_REASONS` is only rendered when the **wallet itself** emitted the
+ * error: the same code number from another contract on the route (the token's
+ * `#10` "balance is not sufficient to spend", say) is not the wallet's pause,
+ * and the raw string alone never says which contract produced it.
  */
 export function mapSimulationFailure(
   raw: string,
@@ -139,19 +166,36 @@ export function mapSimulationFailure(
   wallet?: string,
 ): string {
   const failure = failureFromEvents(simulation, wallet)
+
   if (failure.code !== undefined) {
-    const reason = GATE_REASONS[failure.code] ?? RISK_REASONS[failure.code]
-    if (reason) {
-      let message = `${reason} (contract error #${failure.code})`
-      if (failure.score !== undefined)
-        message += ` — scorer returned ${failure.score}/100${
-          failure.reasons?.length ? ` (${failure.reasons.join(', ')})` : ''
-        }`
-      return message
+    if (failure.fromWallet) {
+      const reason = GATE_REASONS[failure.code] ?? RISK_REASONS[failure.code]
+      if (reason) {
+        let message = `${reason} (contract error #${failure.code})`
+        if (failure.score !== undefined)
+          message += ` — scorer returned ${failure.score}/100${
+            failure.reasons?.length ? ` (${failure.reasons.join(', ')})` : ''
+          }`
+        return message
+      }
+      return `contract refused the payment with error #${failure.code}: ${raw}`
     }
-    return `contract refused the payment with error #${failure.code}: ${raw}`
+    // Another contract on the route refused. Its code number is not one of
+    // the wallet's gate codes, so show that contract's own words instead.
+    return unattributedReason(failure.message, failure.code)
   }
+
+  // No diagnostic event names the refusing contract: a raw contract code may
+  // come from any contract on the route, so never render it as a gate reason.
+  const rawContract = /Error\(Contract, #(\d+)\)/.exec(raw)
+  if (rawContract) return unattributedReason(failure.message, Number(rawContract[1]))
+
   return mapSimulationError(raw)
+}
+
+/** The refusing contract's own words — deliberately not a wallet gate reason. */
+function unattributedReason(message: string | undefined, code: number): string {
+  return `${message ?? 'a contract refused the payment'} (contract error #${code})`
 }
 
 /** Sleep helper bounded by the caller's own deadline. */

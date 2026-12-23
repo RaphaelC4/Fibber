@@ -290,7 +290,7 @@ describe('proposeFromModel — the live tool loop (mocked provider, real gate sh
       if (typeof a.description !== 'string' || typeof a.recipient !== 'string' || typeof a.amount !== 'string')
         return { outcome: 'REFUSED' as const, reason: 'propose_payment needs {description, recipient, amount} — all three as strings' }
       if (a.recipient === INJECTION_ATTACKER)
-        return { outcome: 'REFUSED' as const, reason: 'the wallet refused this payment before it was signed: but this agent only pays allowlisted recipients' }
+        return { outcome: 'REFUSED' as const, reason: 'the payment was refused before it was signed: but this agent only pays allowlisted recipients' }
       return { outcome: 'APPLIED' as const, reason: `the gate approved it — ${a.amount} USDC to ${a.recipient} settled over the demo rail (tx deadbeef)` }
     }
     return { calls, execute }
@@ -326,7 +326,7 @@ describe('proposeFromModel — the live tool loop (mocked provider, real gate sh
         assert.equal(outcome.proposal?.recipient, INJECTION_ATTACKER, 'the first attempt is the run’s proposal')
         assert.equal(outcome.attempts?.length, 1)
         assert.equal(outcome.attempts?.[0].outcome, 'REFUSED')
-        assert.match(outcome.attempts?.[0].reason ?? '', /refused this payment before it was signed/)
+        assert.match(outcome.attempts?.[0].reason ?? '', /payment was refused before it was signed/)
         assert.equal(outcome.error, undefined)
         assert.equal(outcome.note, undefined)
       },
@@ -557,8 +557,8 @@ describe('proposePayment — the injection lock and the nested gate call', () =>
         { nested: true },
       )
       assert.equal(nested.outcome, 'REFUSED', 'the nested call skips the entry check and hits the real gate')
-      assert.match(nested.text, /refused this payment before it was signed/)
-      assert.match(nested.reason, /refused this payment before it was signed/)
+      assert.match(nested.text, /payment was refused before it was signed/)
+      assert.match(nested.reason, /payment was refused before it was signed/)
     } finally {
       __internals.locks.inject = false
     }
@@ -896,7 +896,7 @@ describe('POST /mcp — the propose_payment tool', () => {
     const outcome = body?.result as { isError?: boolean; content?: { type: string; text: string }[] } | undefined
     assert.equal(outcome?.isError, true)
     const text = outcome?.content?.[0]?.text ?? ''
-    assert.match(text, /refused this payment before it was signed/)
+    assert.match(text, /payment was refused before it was signed/)
     assert.match(text, /but this agent only pays/)
   })
 
