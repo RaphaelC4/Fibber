@@ -11,10 +11,10 @@
 
 ## The 60-second version
 
-- **What it is** — a Stellar smart account (Soroban contract) that holds testnet USDC. A human sets the policy once; an agent proposes payments over one rail (MPP charge) and **never holds a key that can move the wallet's funds**.
+- **What it is** — a Stellar smart account (Soroban contract) that holds testnet USDC. A human sets the policy once; an agent executes payments over one rail (MPP charge) and **never holds a key that can move funds outside that policy**.
 - **What stops a bad payment** — the wallet's own `__check_auth` enforces the policy (rolling budget, token + recipient allowlist, pause), then calls a **separate, rule-based scorer contract** (S1 first-time recipient +40, S2 >50% of remaining budget +30, S3 3rd+ payment in window +30, S4 ≥90% of remaining budget +20). Score ≥ **50** → refused. Scorer paused or unreachable → refused (fail-closed). Every refusal shows the exact contract error code + verdict.
 - **What the scorer remembers** — a persistent per-recipient "seen" entry (TTL refreshed to 7 days on each payment) plus a bounded ring of the last 64 payment timestamps. Storage never grows with payment count.
-- **Who can move money** — only a payment that passes that on-chain gate. A stolen agent key can only propose allowlisted payments inside the remaining budget; the owner sets policy, pauses, or swaps the scorer. The wallet contract has no key.
+- **Who can move money** — only a payment that passes that on-chain gate. A stolen agent key can only authorize allowlisted payments inside the remaining budget; the owner sets policy, pauses, or swaps the scorer. The wallet contract has no key.
 - **What's live (testnet only, no real funds)** — wallet `CAI43…565HZJ` (wasm untouched since Dec 15) + hybrid scorer `CAC5…B2CXNC`; one-click 16-step self-resetting arc; prompt-injection test; MCP endpoint `POST /mcp`.
 - **Try it** — [fibber-demo.onrender.com](https://fibber-demo.onrender.com) → **Run full demo**, or locally: `git clone … && cd fibber/server && cp .env.testnet .env && npm install && npm start`.
 - **Verify it** — `npm test` → **168/168** · `cd contracts && cargo test` → **33/33** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo. Every refusal gate has a test that proves the *refusal*.
@@ -22,7 +22,7 @@
 
 A Stellar smart account (Soroban contract) where a **human sets a spending
 policy once** — budget per rolling window, token allowlist, recipient
-allowlist, risk threshold — and an **agent proposes payments** over one rail
+allowlist, risk threshold — and an **agent executes payments** over one rail
 (MPP charge). The
 wallet's contract runs the policy gate *and* calls a **separate risk-scoring
 contract** that has veto power over **every** payment. Score at or above
@@ -259,7 +259,7 @@ existing wallet permissions don't cover it: see the comparison below.
 | independent risk veto | none | none | none | **veto-only scorer contract; unreachable or paused → refuse** |
 | recipient control | baked into the grant | none | rarely | **on-chain allowlist, owner-editable** |
 | budget | static allowance | none | static cap | **rolling on-chain window; a refused payment consumes nothing** |
-| one key alone can move funds | yes — within the grant | no — needs M of N | yes — up to the cap | **no — the agent key alone passes nothing** |
+| one key alone can move funds | yes — within the grant | no — needs M of N | yes — up to the cap | **yes — but only within policy, re-checked on-chain every time** |
 | where it fails | client side | signer coordination | wherever the limit sits | **on-ledger, in `__check_auth`, with a stable error code** |
 
 ---
@@ -274,7 +274,7 @@ existing wallet permissions don't cover it: see the comparison below.
 | **scorer** `CAC5…B2CXNC` | contract | returns `{score, reasons}` for a payment. It can only *refuse* — it never touches funds, and its verdict is one input to the wallet's decision |
 | **merchant** `GD7AFN…5SDKYM` | normal account | the demo's primary merchant (1 of 3 allowlisted recipients); receives payments |
 
-**The agent cannot move funds directly.** There is no path from "agent signs
+**The agent cannot move funds *outside* the gate.** There is no path from "agent signs
 something" to "money moved" that skips the wallet contract's `__check_auth`.
 The agent's signature is a *request*; the contract decides.
 
@@ -355,11 +355,16 @@ too; reachable scores are 0, 30, 40, 50, 60, 70, 80, 90, 100). The UI shows
 the verdict *before* you pay — the preview calls the scorer's `preview()`,
 the exact computation the gate runs.
 
-In plain terms: this is a **new-recipient and burn-rate limiter** — S1 asks
-whether the payee has ever been paid before, S3 counts how fast money is
-leaving, S2/S4 measure each amount against what is left of the window's
-budget. Deliberately plain arithmetic on purpose; the point of the scorer is
-that it is a separate, fail-closed veto, not that it is clever.
+In plain terms: the scorer **weighs four visible rules and vetoes on their
+sum** — S1 asks whether the payee has ever been paid before, S3 counts the
+payments already made in this window (spending unusually fast), S2/S4
+measure each amount against what is left of the window's budget (nearly
+gone). At the demo's threshold 50 no single signal vetoes on its own (the
+largest, S1, is 40): fast small payments score 30 and are stopped by the
+budget itself; combinations cross 50 — near-limit amount `S2+S4 = 50`,
+fast + large `S2+S3 = 60`, fast + new recipient `S1+S3 = 70`. Deliberately
+plain arithmetic on purpose; the point of the scorer is that it is a
+separate, fail-closed veto, not that it is clever.
 
 **Trust model:** the wallet stores the scorer address (owner-set via
 `set_scorer`); the wallet calls it *inside* `__check_auth`; the scorer's return
@@ -405,7 +410,7 @@ it is called out honestly rather than buried.
 
 | if this is compromised | what it can do | what it still cannot do |
 | ---------------------- | -------------- | ----------------------- |
-| **agent key** (stolen) | propose payments as the agent and pay its own tx fees — every one still passes through `__check_auth`: allowlisted token + recipient only, ≤ budget left in the window, scorer verdict below threshold | move funds outside the policy; widen the policy; pause the wallet or swap the scorer (owner-only); sign anything *for the wallet* — there is no key for it |
+| **agent key** (stolen) | authorize payments as the agent and pay its own tx fees — every one still passes through `__check_auth`: allowlisted token + recipient only, ≤ budget left in the window, scorer verdict below threshold | move funds outside the policy; widen the policy; pause the wallet or swap the scorer (owner-only); sign anything *for the wallet* — there is no key for it |
 | **scorer admin key** | pause the scorer → the wallet then refuses **every** payment (fail-closed denial of service); re-weight the signals to be lenient | move funds; approve a payment the wallet's own policy forbids (allowlists, budget, pause all still run); write history outside a payment transaction — refusals roll back |
 | **owner key** | the root of trust: change the policy, swap allowlists, swap the scorer, reassign ownership — then pay inside the new rules | act without the key; change the deployed code — the wasm is immutable, and `node scripts/verify-wasm.mjs` proves exactly which code that is |
 | **the demo server** | it holds **both** the agent and owner seeds (`.env.testnet`, published on purpose), so: full owner powers above, plus it can refuse or reorder API requests | rewrite the contract, or move USDC without a passing on-ledger `__check_auth` — but it *can* first change the rules as owner, which is why the owner key's home matters most |

@@ -233,10 +233,10 @@ export function inspectOperation(tx: Transaction, expected: ExpectedTransfer): v
  * Requires exactly one authorization entry: CAP-71 address-with-delegates
  * credentials rooted at the wallet, authorizing precisely this transfer.
  *
- * This is the check that makes "the agent cannot move funds directly" a
- * property of the wire format rather than a promise: an entry rooted at any
- * other address, or authorizing any other call, is refused before the server
- * simulates anything.
+ * This is the check that makes "the agent cannot move funds outside the
+ * gate" a property of the wire format rather than a promise: an entry rooted
+ * at any other address, or authorizing any other call, is refused before the
+ * server simulates anything.
  */
 export function inspectAuthorization(
   tx: Transaction,

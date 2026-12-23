@@ -109,7 +109,8 @@ sign for it).
   recipient allowlists, risk threshold — enforced on-chain in `__check_auth`
 - **Fail-closed risk gate**: separate scorer contract, veto-only, pauses and
   errors refuse payments; rule-based signals S1–S4 with visible weights —
-  plainly, a new-recipient + burn-rate limiter, not a model
+  plainly, visible rules weighed into a veto — new recipient, fast spend,
+  budget pressure — not a model
 - **Agent holds only its own key**: CAP-71 scoped, single-use delegate
   authorization; no wallet key exists to steal
 - **One rail**: MPP charge end-to-end — challenge → credential → enforce-mode
@@ -149,7 +150,7 @@ reason*, not a surprise on the company card.
 | - | ------------ | -------------- | -------------------- | ---------- |
 | who decides each payment | the grant, written once | M-of-N signers | the cap, written once | **wallet contract + a separate on-chain scorer, every time** |
 | independent risk veto | none | none | none | **veto-only scorer; unreachable or paused → refuse (fail-closed)** |
-| one key alone can move funds | yes — within the grant | no — needs M of N | yes — up to the cap | **no — the agent key alone passes nothing** |
+| one key alone can move funds | yes — within the grant | no — needs M of N | yes — up to the cap | **yes — but only within policy, re-checked on-chain every time** |
 | budget | static allowance | none | static cap | **rolling on-chain window; refused payments consume nothing** |
 | where it fails | client side | signer coordination | wherever the limit sits | **on-ledger in `__check_auth`, stable error code** |
 
@@ -179,7 +180,7 @@ standards, or trust on an EVM chain:
 
 ## Threat model (summary — full table in the README)
 
-A **stolen agent key** can only propose payments the on-chain policy already
+A **stolen agent key** can only authorize payments the on-chain policy already
 allows (allowlisted token + recipient, remaining budget, scorer below
 threshold) and cannot touch the policy, pause, or scorer. A **malicious
 scorer admin** can deny service (pause → the wallet refuses everything) or be
