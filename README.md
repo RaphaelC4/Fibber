@@ -321,6 +321,13 @@ existing wallet permissions don't cover it: see the comparison below.
 something" to "money moved" that skips the wallet contract's `__check_auth`.
 The agent's signature is a *request*; the contract decides.
 
+And the boundary is **model-agnostic by construction**: `__check_auth` sees
+keys, authorization entries and invocation arguments — never a model, a
+prompt, or a particular agent implementation. Swap the model driving the
+agent (or sign by hand) and the gate behaves identically; the injection
+scenario's model step — live or simulated — is one *client*, not part of
+the gate.
+
 ### What gets signed, precisely
 
 1. The agent builds a **CAP-71 authorization entry** covering exactly
