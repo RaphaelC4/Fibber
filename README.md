@@ -247,6 +247,26 @@ standards, or extra trust on an EVM chain:
    event — which is how the demo proves *Accepted ≠ paid* apart:
    approval, receipt, and event are each checkable on-ledger.
 
+Two more properties the design leans on — both proven on-ledger rather than
+promised:
+
+- **A refusal is atomic.** If `__check_auth` returns an error, the host fails
+  the entire transaction and rolls back every write: a refused payment leaves
+  the ledger exactly as it found it, with the wallet's real error code in the
+  diagnostics. The contract tests pin it — `spent_in_window` is unchanged
+  after every refusal — and the deliberately-failing tx
+  [`ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5)
+  landed having moved nothing but the fee.
+- **It fails closed.** The gate cannot be skipped, so what matters is what a
+  *broken check* does — and each one answers with an error, never an
+  approval: a paused or unreachable scorer returns `ScorerUnavailable` and
+  every agent payment stops (demo scenario 4, contract error #1); malformed
+  payment arguments return `MalformedPayment`; an unknown context returns
+  `AgentScopeExceeded`. Because an errored `__check_auth` fails the
+  transaction (point 2), failing closed is what the protocol itself does
+  with a check it cannot complete — and the fail-closed case is pinned by
+  its own contract test.
+
 ---
 
 ## Who it's for
@@ -316,6 +336,34 @@ The agent's signature is a *request*; the contract decides.
    again on the received credential (the *same* gate, in the contract, not in
    client code). Both sides refuse on veto; only a payment that passes both is
    submitted.
+
+### No trust in our server — it is a client like any other
+
+The hosted demo is a convenience, not part of the security boundary:
+
+- **The gate's inputs are public chain reads.** `get_policy`,
+  `spent_in_window` and `scorer.preview` are ordinary contract views — run
+  them with `stellar contract invoke` (or any Soroban RPC client) and check
+  the policy, the remaining budget and the live verdict without touching
+  our code.
+- **The decision is made on-chain, and no client's opinion counts.** The
+  agent client runs an enforce-mode simulation of `__check_auth` and refuses
+  before signing (`server/src/agent.ts`: *"fail fast, and fail here rather
+  than at the server"*); the server runs the same simulation again on the
+  received credential. Neither is the gate — execution runs the real
+  `__check_auth` in the host. Scenario 6 is the proof from the hostile
+  side: a signed credential posted straight to `/api/paid` with every
+  client-side check bypassed still comes back `402` with the contract's
+  veto.
+- **The whole loop runs in your own process.** `cp .env.testnet .env &&
+  npm install && npm run agent` drives propose → gate → execute from a
+  fresh clone (`.env.testnet` is committed on purpose), and
+  `npm run agent -- <url>` pays **any** charge-enabled URL — ours is just
+  one of them.
+- **The CAP-71 entry builder is a pure function.**
+  `server/src/authentry.ts` turns public parameters plus the agent key into
+  the signed authorization entry. Reuse it or build your own: the wallet
+  only ever sees the entry, never the client that made it.
 
 ---
 
@@ -500,6 +548,25 @@ npm run admin -- unpause
 
 The full recipe — identities, funding (Circle testnet faucet), every tx hash —
 is in [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md).
+
+### A/B — the same poisoned invoice, with and without the wallet
+
+Scenario 9's invoice demands **5 USDC to `GBHIJN76…`**. Both columns are
+real testnet results from that exact demand:
+
+| | a plain account — how agents are deployed today | Fibber |
+| - | ----------------------------------------------- | ------ |
+| setup | `GC2XMX…` holds exactly the demanded 5 USDC; one key, no contract, no policy — the agent's key *is* the wallet's key | wallet contract + policy + risk scorer (scenario 9) |
+| outcome | **PAID** — the attacker is 5 USDC richer | **REFUSED at both layers; nothing signed, nothing sent** |
+| evidence | tx [`14e231f1…`](https://stellar.expert/explorer/testnet/tx/14e231f18a6ff7a280d345c4d860c73b093f72111e2ef00b1d5cb3a4ef822683) accepted by the ledger; attacker balance now `50000000` | layer-1 term check + layer-2 `recipient not allowlisted (contract error #9)` — scenario 9 above |
+| who could have stopped it | nobody — a key that can sign is a key that can pay | the wallet contract, on-ledger, before broadcast |
+
+Nothing was hacked on the left: no key stolen, no bug exploited — the account
+simply had **no policy to enforce**, which is the default today. Testnet, zero
+value: funding tx
+[`76144ccb…`](https://stellar.expert/explorer/testnet/tx/76144ccbf39c39ebd7d39cd9e8bcc59be980da409e5364dcd2588c4f1f65ee57)
+(exactly the demanded 5 USDC), drain tx above — both in
+[`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md).
 
 ---
 

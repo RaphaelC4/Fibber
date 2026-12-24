@@ -178,6 +178,15 @@ standards, or trust on an EVM chain:
    → receipt) and SEP-41's mandatory `transfer` event let the demo prove
    *Accepted ≠ paid* from on-ledger data alone.
 
+Two more properties the design leans on, both proven on-ledger: **a refusal
+is atomic** — an error in `__check_auth` fails the whole transaction and
+rolls back every write, so a refused payment leaves `spent_in_window`
+unchanged (pinned by contract tests) and the deliberately-failing tx
+`ef37cff2…` moved nothing but the fee; and **it fails closed** — a paused
+or unreachable scorer returns `ScorerUnavailable` and every agent payment
+stops (demo scenario 4, contract error #1), because an errored
+authorization check can only mean one thing: the transaction fails.
+
 ## Threat model (summary — full table in the README)
 
 A **stolen agent key** can only authorize payments the on-chain policy already

@@ -99,6 +99,9 @@ this repository.
 | **payment 16 (arc run 2, step 5, ALLOW)** | `ef2930d370d037ed40ac08f9f5dfff561dc46b6c43199f691214634644328108` |
 | **payment 17 (arc run 2, step 6, ALLOW)** | `c778aadcc417386aba06136e8b62906cd8324cd2b8be3e8acc1adad0ee99fd98` |
 | full-demo arc run 2 self-reset (`unpause` + `set_policy`) | `39366a2a401f993e342a17dd1e1adf8419c42c8f3210a7f11e1b14dfeef1ec37` |
+| A/B: victim USDC trustline (changeTrust) | `c103a16fe32d8d0d0ee23093d92b1eea8c6fc04d2159859790b7897d0bb9919c` |
+| A/B: merchant → victim, 5 USDC (funding the plain account) | `76144ccbf39c39ebd7d39cd9e8bcc59be980da409e5364dcd2588c4f1f65ee57` |
+| A/B: victim → attacker, 5 USDC — **PAID, one key, no policy** (README A/B) | `14e231f18a6ff7a280d345c4d860c73b093f72111e2ef00b1d5cb3a4ef822683` |
 
 Explorer: `https://stellar.expert/explorer/testnet/tx/<hash>`.
 
