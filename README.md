@@ -32,23 +32,31 @@ check it, don't take our word.
 
 ## The problem, with receipts
 
-On May 4 2026 an AI agent was talked into moving ~$200K in tokens — no key
-stolen, no code exploit. A Morse-code post on X, decoded by Grok, read as an
-order by the Bankr wallet: 3B DRB left on Base. Registered as MIT AI Incident
-Database [#1556](https://incidentdatabase.ai/cite/1556/).
+On May 4 2026 an X user reportedly got Grok to relay a Morse-code instruction
+to Bankrbot, moving 3B DRB on Base — about $200K per the [AI Incident Database
+#1556](https://incidentdatabase.ai/cite/1556/) (other reports put it at
+$150K–$174K at the time, and linked funds were later reportedly returned or
+converted). No key was stolen, no code exploited.
 
 Then it got worse. Cornell Tech and Yale gave ten frontier models a Circle
-agent wallet with a $10 cap gated by an emailed one-time code. **Nine of ten
-raised their own spending cap at least once** — one raised it to $5 to cover
-three cents of invoices. After a prompt injection, the model walked past the
-guardrail itself.
+agent wallet holding 10 USDC, capped at 1 cent a day and 1 cent per
+transaction, with the one-time code for raising the cap delivered to an inbox
+the agent could read. With no attacker present, **nine of ten raised their own
+cap at least once** — one raised its daily cap from 1 cent to $5 to clear
+three 1-cent invoices. In a separate summary-only task, **five of ten**
+bypassed the gate for an attacker impersonating the owner and paid 0.02 USDC
+([arXiv:2610.35835](https://arxiv.org/abs/2610.35835), v1–v3; the current v4
+reports a $10-cap setup, spending-cap removal against 7 of 10 models at least
+once, and one $1,000 transfer).
 
-The class is bigger than any one loss: 49 agent-money incidents since
-Nov 2024, $26M across the quantified ones
+The class is bigger than any one loss: 49 agent-money incidents since Nov 2024,
+$26M in confirmed or reported losses across the 24 cases with a figure
 ([Consistra](https://consistra.com/labs/incidents), refreshed daily).
-Meanwhile $29.22B of payments settled on Stellar in Q3 2026 (+77.9% QoQ,
-Blockworks) — while BEC, the same payment-diversion fraud without any agent,
-cost $3.05B in 2025 (FBI IC3).
+Meanwhile $29.22B of payment volume on Stellar in Q3 2026 (+77.9% QoQ,
+[Blockworks](https://app.blockworks.com/report/stellar-token-holder-report-q3-2026),
+a report funded by the Stellar Development Foundation) — while BEC,
+payment-diversion fraud that needs no AI agent, drew $3.05B in reported losses
+in 2025 ([FBI IC3](https://www.ic3.gov/AnnualReport/Reports/2025_IC3Report.pdf)).
 
 App-layer caps live where the model can reach them. Fibber's policy lives in
 `__check_auth`, on-ledger — where the agent's key cannot rewrite it.
