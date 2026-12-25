@@ -9,6 +9,27 @@
 **▶ Live demo: https://fibber-demo.onrender.com** — open it and click
 **Run full demo** (no install; free instance wakes in ~30–60 s).
 
+## For judges
+
+One row per criterion from the Dec 15 judge/mentor feedback
+([`SPEC.md`](SPEC.md) §13). Every row links to what is on-ledger or runnable —
+check it, don't take our word.
+
+| criterion | where to check | what the evidence is |
+| --------- | -------------- | -------------------- |
+| **Agent cannot move funds directly** — it only requests authorized invocations | [Who can move money](#who-can-move-money-and-who-cannot) · [A/B](#ab--the-same-poisoned-invoice-with-and-without-the-wallet) | The wallet contract holds the USDC; the agent signs a request and `__check_auth` decides. A/B: a plain account **paid** the same poisoned invoice on testnet; Fibber refused it (contract error #9). |
+| **Identity precision** — what gets signed | [What gets signed, precisely](#what-gets-signed-precisely) | Agent: a CAP-71 authorization entry over exactly `(wallet, token, recipient, amount, nonce, expiry)`, mixed with the network passphrase and signed by the agent's key. Owner admin calls use the same delegate-entry path. No wallet key exists. |
+| **Scorer trust model** — on-chain, computation shown | [The risk scorer](#the-risk-scorer--rule-based-not-ml-not-ai) | Separate contract: four rules S1–S4 (+40/+30/+30/+20), sum capped at 100, veto at ≥ threshold (live demo: 50). Paused or unreachable → `ScorerUnavailable` (#1), fail-closed. `preview()` runs the same computation. |
+| **Veto visible** — exact reason + tx link + receipt | [Screenshots](#screenshots--real-results-from-the-live-demo) · [Demo scenarios](#demo-scenarios--all-live-on-testnet) · [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md) | UI verdict card: score, threshold, reasons, contract error code. Settled payment [`374232c1…`](https://stellar.expert/explorer/testnet/tx/374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc) and a gate failure committed on-ledger [`ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5) (only the fee burned) have testnet tx hashes; every other hash is in DEPLOYMENT. |
+| **Test token + testnet only** — no production claims | [What's real, what's not](#whats-real-whats-not-honest-status) | Testnet USDC only, no real funds anywhere; no mainnet. |
+| **Three cases** — allowed / over-budget / scorer unavailable | [Demo scenarios](#demo-scenarios--all-live-on-testnet) — scenarios 1, 3, 4 | 1 **PAID** · 3 over budget (`#7`) · 4 scorer paused (`#1`, fail-closed). Nine live scenarios in all. |
+| **Implemented vs mocked** | [What's real, what's not](#whats-real-whats-not-honest-status) | Both contracts, the rail and the 16-step arc are live on testnet. The injection scenario's model step is a live model when a key is configured (hosted demo: `gemini-3.8-flash`); otherwise an explicitly labelled *simulated* stand-in. |
+| **Never give the agent the wallet secret** | [Who can move money](#who-can-move-money-and-who-cannot) · [Threat model](#threat-model--what-each-compromise-buys-an-attacker) | The agent holds only its own key — a CAP-71 delegate limited to allowlisted token/recipient and the remaining budget. The wallet has no key. The owner key is separate (published on purpose for this testnet demo — see the caveat in the threat model). |
+| **Veto in the contract auth path**, not client-side | [Where the gate runs](#where-the-gate-runs-contract-not-client) | `__check_auth` runs in the host's authorization phase. Scenario 6: a credential posted straight to `/api/paid` with client checks bypassed → 402, contract error #2 (risk veto); scenario 9 with the client check bypassed → #9. |
+| **Don't call a rule "AI"** | [The risk scorer](#the-risk-scorer--rule-based-not-ml-not-ai) | Deterministic arithmetic, labelled rule-based / "not ML, not AI" everywhere. |
+| **No scope creep** — tokens / chains / dashboards | [What's real, what's not](#whats-real-whats-not-honest-status) | One rail (MPP charge), one token (testnet USDC), testnet only, one page; the exclusions are listed there. |
+| **Don't present mocked scoring as live** | [What's real, what's not](#whats-real-whats-not-honest-status) | The live scorer is the deployed rule-based contract; the UI preview calls its `preview()`. The only simulated piece is the injection model step without a key — and it is labelled. |
+
 ## The problem, with receipts
 
 On May 4 2026 an AI agent was talked into moving ~$200K in tokens — no key
@@ -40,7 +61,8 @@ App-layer caps live where the model can reach them. Fibber's policy lives in
 - **Who can move money** — only a payment that passes that on-chain gate. A stolen agent key can only authorize allowlisted payments inside the remaining budget; the owner sets policy, pauses, or swaps the scorer. The wallet contract has no key.
 - **What's live (testnet only, no real funds)** — wallet `CAI43…565HZJ` (wasm untouched since Dec 15) + hybrid scorer `CAC5…B2CXNC`; one-click 16-step self-resetting arc; prompt-injection test; MCP endpoint `POST /mcp`.
 - **Try it** — [fibber-demo.onrender.com](https://fibber-demo.onrender.com) → **Run full demo**, or locally: `git clone … && cd fibber/server && cp .env.testnet .env && npm install && npm start`.
-- **Verify it** — `npm test` → **168/168** · `cd contracts && cargo test` → **33/33** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo. Every refusal gate has a test that proves the *refusal*.
+- **See it in one table** — [A/B: the same poisoned invoice, with and without the wallet](#ab--the-same-poisoned-invoice-with-and-without-the-wallet): the plain account **paid** the attacker; Fibber refused at both layers.
+- **Verify it** — `npm test` → **168/168** · `cd contracts && cargo test` → **33/33** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo. Every refusal gate has a test that proves the *refusal*. [CI](https://github.com/RaphaelC4/Fibber/actions/workflows/ci.yml) re-runs all of it on every push; dated snapshot in [`RESULTS.md`](RESULTS.md).
 - **Honest scope** — the scorer is deterministic arithmetic: **not ML, not "AI"**. The injection scenario calls a live LLM only when a key is configured (labelled by model name); otherwise it runs an explicitly labelled *simulated* stand-in. No mainnet, no other chains.
 
 A Stellar smart account (Soroban contract) where a **human sets a spending
