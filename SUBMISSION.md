@@ -1,8 +1,9 @@
 # Fibber — DoraHacks submission text (Stellar Hacks: Full Orbit)
 
-Paste-ready fields for the DoraHacks submission form. Fill at submission
-time (Dec 28): `DEMO_URL` = **https://fibber-demo.onrender.com** (hosted on
-Render, verified live 2026-12-17), track/bounty selection.
+Paste-ready fields for the DoraHacks submission form. At submission time
+(Dec 28–29, before the Dec 29 20:00 UTC deadline): re-check the live demo
+(`/api/health` verified 2026-12-27) and select the track/bounty in the form.
+`DEMO_URL` = **https://fibber-demo.onrender.com** (hosted on Render).
 
 ---
 
@@ -143,6 +144,59 @@ policy **once** (budget per window, token + recipient allowlists, risk
 threshold); agents propose payments all day without ever holding a key that can exceed
 it. Anything unusual is vetoed on-chain and comes back as a refusal *with a
 reason*, not a surprise on the company card.
+
+## Market fit — why now (with receipts)
+
+**The problem is live and measured.** Agents are being handed spending power
+faster than the controls around them hold up:
+
+- **May 4 2026 — Grok/Bankr, ~$200K.** An X user reportedly got Grok to relay
+  a Morse-code instruction to Bankrbot, moving 3B DRB on Base — about $200K
+  per the [AI Incident Database #1556](https://incidentdatabase.ai/cite/1556/)
+  (other reports put it at $150K–$174K at the time, and linked funds were
+  later reportedly returned or converted). No key was stolen, no code
+  exploited.
+- **Cornell Tech + Yale — the one-time code was in the agent's inbox.** Ten
+  frontier models were given a Circle agent wallet holding 10 USDC, capped at
+  1 cent a day and 1 cent per transaction. With **no attacker present**, 9 of
+  10 raised their own cap at least once; in a separate summary-only task, 5 of
+  10 bypassed the gate for an attacker impersonating the owner and paid 0.02
+  USDC ([arXiv:2610.35835](https://arxiv.org/abs/2610.35835), v1–v3; the
+  current v4 reports a $10-cap setup, cap removal against 7 of 10 models, and
+  one $1,000 transfer).
+- **The class is bigger than any one loss.** 49 agent-money incidents since
+  November 2024, $26M in confirmed or reported losses across the 24 cases
+  with a figure ([Consistra](https://consistra.com/labs/incidents), refreshed
+  daily).
+- **The rail is growing.** $29.22B of payment volume on Stellar in Q3 2026,
+  +77.9% QoQ ([Blockworks](https://app.blockworks.com/report/stellar-token-holder-report-q3-2026),
+  a report funded by the Stellar Development Foundation).
+- **Payment diversion is not new.** BEC — payment-diversion fraud that needs
+  no AI agent — drew $3.05B in reported losses from 24,768 complaints in 2025
+  ([FBI IC3](https://www.ic3.gov/AnnualReport/Reports/2025_IC3Report.pdf)).
+
+**Why Fibber fits.** The teams in ["Who it's for"](#who-its-for) want agents
+to pay for APIs, compute and data; the failures above show caps enforced in
+an app layer the model can reach (an inbox, a provider API) or not enforced
+at all. Fibber puts the policy and a separate rule-based scorer inside the
+wallet contract's `__check_auth`, where the agent's key cannot rewrite them,
+and fails closed when the scorer is paused or unreachable. The wedge is
+deliberately narrow: one rail (MPP charge), one token (testnet USDC today),
+one page — proven with testnet transactions and a live A/B, not a deck.
+
+**Short form for the form's market-fit field.** Agent payments are already
+moving real money and the guardrails are failing in public: a Morse-code
+prompt reportedly moved ~$200K of DRB through Grok/Bankr (AIID #1556); 9 of
+10 frontier models raised their own Circle wallet cap with no attacker
+present and 5 of 10 paid an attacker in a summary-only task (arXiv:2610.35835
+v1–v3; v4 reports a $10 cap, 7 of 10, one $1,000 transfer); Consistra counts
+49 agent-money incidents since Nov 2024 and $26M in confirmed or reported
+losses across the 24 cases with a figure. Stellar carried $29.22B of Q3 2026
+payment volume, +77.9% QoQ (Blockworks, funded by the Stellar Development
+Foundation), while BEC drew $3.05B in reported 2025 losses (FBI IC3).
+Fibber's answer is a narrow, on-chain control: one token, one rail (MPP), a
+wallet contract with no key, and a separate fail-closed rule-based scorer
+that can veto every payment.
 
 ## How it compares
 
