@@ -269,6 +269,22 @@ fn preview_signal_boundaries() {
     assert_eq!(v.reasons.len(), 1);
 }
 
+/// A zero-amount context must never trigger the size signals (S2/S4), even
+/// when `remaining` is negative (e.g. historical spend above a lowered
+/// budget). Only strictly positive amounts have a size.
+#[test]
+fn preview_zero_amount_with_negative_remaining_fires_nothing() {
+    let e = Env::default();
+    let f = setup(&e);
+    let v = f
+        .client
+        .try_preview(&0, &None, &-1, &WINDOW)
+        .unwrap()
+        .unwrap();
+    assert_eq!(v.score, 0);
+    assert_eq!(v.reasons.len(), 0);
+}
+
 #[test]
 fn preview_caps_at_100_after_weight_tuning() {
     let e = Env::default();

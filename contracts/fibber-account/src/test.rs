@@ -526,6 +526,54 @@ fn owner_can_transfer_ownership_and_old_owner_loses_admin() {
 }
 
 #[test]
+fn owner_can_reset_agent_and_old_agent_loses_access() {
+    let e = Env::default();
+    let f = setup(&e, 50);
+    let new_agent_key = keypair(41);
+    let new_agent = register_stellar_account(&e, &new_agent_key);
+
+    // The owner replaces the agent key.
+    let inv = admin_invocation(
+        &e,
+        &f.account,
+        "set_agent",
+        std::vec![to_scval(&e, new_agent.clone())],
+    );
+    e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 1, inv)]);
+    FibberAccountClient::new(&e, &f.account)
+        .try_set_agent(&new_agent)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        FibberAccountClient::new(&e, &f.account).get_agent(),
+        new_agent
+    );
+
+    // The new agent can pay within policy.
+    let inv = transfer_invocation(&e, &f.token, &f.account, &f.recipient, 100);
+    e.set_auths(&[signed_entry(&e, &f.account, &new_agent_key, 2, inv)]);
+    MockTokenClient::new(&e, &f.token)
+        .try_transfer(&f.account, &f.recipient, &100)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        FibberAccountClient::new(&e, &f.account).spent_in_window(),
+        100
+    );
+
+    // The previous agent is no longer a registered delegate.
+    let inv = transfer_invocation(&e, &f.token, &f.account, &f.recipient, 100);
+    e.set_auths(&[signed_entry(&e, &f.account, &f.agent_key, 3, inv)]);
+    let res = MockTokenClient::new(&e, &f.token).try_transfer(&f.account, &f.recipient, &100);
+    assert!(res.is_err(), "the replaced agent must lose access");
+    assert_check_auth_error(&e, Error::UnknownDelegate);
+    assert_eq!(
+        FibberAccountClient::new(&e, &f.account).spent_in_window(),
+        100
+    );
+}
+
+#[test]
 fn owner_payment_passes_risk_gate() {
     let e = Env::default();
     let f = setup(&e, 50); // score 50 < threshold 70
@@ -560,6 +608,35 @@ fn owner_payment_allowed_below_threshold() {
     e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 1, invocation)]);
     MockTokenClient::new(&e, &f.token)
         .try_transfer(&f.account, &f.recipient, &100)
+        .unwrap()
+        .unwrap();
+}
+
+/// `approve` is a payment context (SEP-41): the owner may use it, but it
+/// still goes through the separate risk scorer. A veto must surface as
+/// `RiskVetoed` (not success via the admin branch, and not MalformedPayment
+/// from parsing the wrong argument slots).
+#[test]
+fn owner_approve_is_subject_to_risk_gate() {
+    let e = Env::default();
+    let f = setup(&e, 70); // score == threshold => veto
+    let inv = approve_invocation(&e, &f.token, &f.account, &f.recipient, 100);
+    e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 1, inv)]);
+    let res = MockTokenClient::new(&e, &f.token).try_approve(&f.account, &f.recipient, &100);
+    assert!(res.is_err(), "approve must hit the risk gate and be vetoed");
+    assert_check_auth_error(&e, Error::RiskVetoed);
+}
+
+/// Boundary: negative amounts are `MalformedPayment`, zero is not negative
+/// and stays a valid (no-op) transfer.
+#[test]
+fn zero_amount_transfer_is_not_malformed() {
+    let e = Env::default();
+    let f = setup(&e, 50);
+    let inv = transfer_invocation(&e, &f.token, &f.account, &f.recipient, 0);
+    e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 1, inv)]);
+    MockTokenClient::new(&e, &f.token)
+        .try_transfer(&f.account, &f.recipient, &0)
         .unwrap()
         .unwrap();
 }
@@ -957,6 +1034,58 @@ fn invalid_policy_is_refused_and_stored_policy_unchanged() {
     assert_eq!(stored.window_secs, WINDOW);
     assert_eq!(stored.daily_budget, BUDGET);
     assert_eq!(stored.risk_threshold, THRESHOLD);
+}
+
+/// `validate_policy` refuses a negative budget...
+#[test]
+fn negative_daily_budget_is_refused() {
+    let e = Env::default();
+    let f = setup(&e, 50);
+    let mut policy = FibberAccountClient::new(&e, &f.account).get_policy();
+    policy.daily_budget = -1;
+
+    let invocation = admin_invocation(
+        &e,
+        &f.account,
+        "set_policy",
+        std::vec![to_scval(&e, policy.clone())],
+    );
+    e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 1, invocation)]);
+    let res = FibberAccountClient::new(&e, &f.account).try_set_policy(&policy);
+    assert!(res.is_err(), "a negative daily budget must be refused");
+    assert_eq!(
+        FibberAccountClient::new(&e, &f.account)
+            .get_policy()
+            .daily_budget,
+        BUDGET
+    );
+}
+
+/// ...but a zero budget is explicit, not negative, and stays valid.
+#[test]
+fn zero_daily_budget_is_accepted() {
+    let e = Env::default();
+    let f = setup(&e, 50);
+    let mut policy = FibberAccountClient::new(&e, &f.account).get_policy();
+    policy.daily_budget = 0;
+
+    let invocation = admin_invocation(
+        &e,
+        &f.account,
+        "set_policy",
+        std::vec![to_scval(&e, policy.clone())],
+    );
+    e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 1, invocation)]);
+    FibberAccountClient::new(&e, &f.account)
+        .try_set_policy(&policy)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        FibberAccountClient::new(&e, &f.account)
+            .get_policy()
+            .daily_budget,
+        0
+    );
 }
 
 // ---------------------------------------------------------------------------
