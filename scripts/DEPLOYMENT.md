@@ -525,6 +525,53 @@ Arc run #1 (the failed one) hashes, for the record:
 | 5 — payment 3, REFUSED by the **token** `#10` (wallet balance 0) — wrongly shown as "wallet paused" (the bug above) | no tx |
 | 6 — reset | `63d742fb37a3581d2f89b81e7295cc53567d83a4e02c43e6ec43e59ba43b5251` |
 
+### Pre-deadline live recheck (2026-12-27 23:00–23:10 UTC)
+
+Checked against the hosted build at https://fibber-demo.onrender.com (wallet
+`CAI43…565HZJ`, hybrid scorer `CAC5…B2CXNC`, testnet only):
+
+- `GET /api/health`: `ok: true`, `network: testnet`, `liveModel:
+  gemini-3.8-flash`, price `0.01`, agentMax `10`.
+- `GET /api/state` before the arc: threshold 50, window 300 s, budget 500000,
+  3 allowlisted recipients, spent 0.
+- On-chain (read-only RPC): wallet wasm `6a29b11c…dd61` and scorer wasm
+  `f70e892a…d3c0` (both match the repo); wallet USDC balance **4.9 USDC**
+  (49,000,000 stroops); wallet/scorer instance + code TTLs `liveUntil`
+  6593970 (116,161 ledgers remaining at latest ledger 6477809, ~6.7 days);
+  wallet USDC balance entry `liveUntil` 6906787.
+- `POST /api/demo` (one-click arc): **16/16** steps matched the expected
+  outcome — 4 payments PAID (0.01 USDC each to the merchant), payment 5
+  REFUSED (`RiskVetoed`) with score **80 (S2, S3, S4)** ≥ 50, over-budget
+  REFUSED #7, scorer-paused REFUSED #1, wallet-paused REFUSED #10, reset
+  applied.
+- `GET /api/state` after the arc (23:09 UTC): spent `400000` (the 4 paid
+  payments; step 1 of the next arc prunes the window), remaining `100000`,
+  policy restored (threshold 50, 3 recipients, 300 s).
+- Wallet USDC balance after: **4.86 USDC** (48,600,000 stroops; 4 × 0.01
+  spent). TTLs after: wallet/scorer instance + code remaining 116,102
+  ledgers; wallet USDC balance entry remaining 518,374 ledgers.
+
+Arc transactions:
+
+| step | tx |
+| ---- | -- |
+| 1 — fresh window (1 s policy) | `9e864a5c5dad45dfecec30bceaac82c0ef64f85f90d9ba90a9c662d11649784d` |
+| 2 — payment 1, PAID | `7f14963fdcd2367abc20c06b7cd690e0050e1146f927591e9438d25860e0af44` |
+| 3 — demo policy restored (300 s, threshold 50) | `5fe524f112ba9a720c9995f128efc347087d0d53ef6744c39e8e26109ccfa803` |
+| 4 — payment 2, PAID | `1175b7043ade605d6b74b7773a662583979faaff062796dfacd9fcc9c8757349` |
+| 5 — payment 3, PAID | `52d0f4c9baa445743c6d9fda0de390a27b54842ab4b3439472934b2f6b3235e1` |
+| 6 — payment 4, PAID | `5d2c4a8168e7c698ff72e5f6ef11625b448a04b7baabb3566a291d7b4f713351` |
+| 7 — payment 5, REFUSED #2 (80, S2/S3/S4) | no tx — refused in enforce-mode simulation |
+| 8 — tight policy | `767bab40b49a86429d804b9a83be1d8f0f48e0110430cb8420cd7c826156791a` |
+| 9 — over budget, REFUSED #7 | no tx |
+| 10 — demo policy restored | `fbe3a378d1ebb37057d1315c40d75007d7c801b3a0cc41ef97f36b551a3c90b9` |
+| 11 — scorer paused | `50793528ca2d106fd82f946094d5086e1e8f88713b9278b4455d6bcaf57ef616` |
+| 12 — scorer paused, REFUSED #1 | no tx |
+| 13 — scorer unpaused | `b023086ea3d084d12c4ae907ec2dd6159fa53aaa39493b3d8414446cb72d67c2` |
+| 14 — wallet paused | `3f9be062c56072b892b90d6dcdb954050518be5c3974ed24bb30cf38f406950c` |
+| 15 — wallet paused, REFUSED #10 | no tx |
+| 16 — reset: unpause + set_policy | `c55e9fe5bb52cd4ebcd537f191f44191e288a7ec79ea36f2a128af62f111090a` |
+
 ## Demo scenarios (run 2026-12-15, all on testnet)
 
 **Historical note:** this table records the original 2026-12-15 runs on the
