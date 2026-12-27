@@ -70,7 +70,7 @@ App-layer caps live where the model can reach them. Fibber's policy lives in
 - **What's live (testnet only, no real funds)** — wallet `CAI43…565HZJ` (wasm untouched since Dec 15) + hybrid scorer `CAC5…B2CXNC`; one-click 16-step self-resetting arc; prompt-injection test; MCP endpoint `POST /mcp`.
 - **Try it** — [fibber-demo.onrender.com](https://fibber-demo.onrender.com) → **Run full demo**, or locally: `git clone … && cd fibber/server && cp .env.testnet .env && npm install && npm start`.
 - **See it in one table** — [A/B: the same poisoned invoice, with and without the wallet](#ab--the-same-poisoned-invoice-with-and-without-the-wallet): the plain account **paid** the attacker; Fibber refused at both layers.
-- **Verify it** — `npm test` → **168/168** · `cd contracts && cargo test` → **35/35** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo. Every refusal gate has a test that proves the *refusal*. [CI](https://github.com/RaphaelC4/Fibber/actions/workflows/ci.yml) re-runs all of it on every push; dated snapshot in [`RESULTS.md`](RESULTS.md).
+- **Verify it** — `npm test` → **168/168** · `cd contracts && cargo test` → **41/41** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo. Every refusal gate has a test that proves the *refusal*. [CI](https://github.com/RaphaelC4/Fibber/actions/workflows/ci.yml) re-runs all of it on every push; dated snapshot in [`RESULTS.md`](RESULTS.md).
 - **Honest scope** — the scorer is deterministic arithmetic: **not ML, not "AI"**. The injection scenario calls a live LLM only when a key is configured (labelled by model name); otherwise it runs an explicitly labelled *simulated* stand-in. No mainnet, no other chains.
 
 A Stellar smart account (Soroban contract) where a **human sets a spending
@@ -99,7 +99,7 @@ everywhere: an error is a refusal, never a pass.
 | ---- | --- |
 | run it | `git clone https://github.com/RaphaelC4/Fibber fibber && cd fibber/server && cp .env.testnet .env && npm install && npm start` |
 | watch it | [~2-min demo video](https://youtu.be/9Br0Lyc4_C0) — policy → allowed payment → refusals with exact reasons → self-reset |
-| tests | `npm test` → **168/168** · `cd contracts && cargo test` → **35/35** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo (needs the [Stellar CLI](https://developers.stellar.org/docs/tools/stellar-cli/install-cli)) |
+| tests | `npm test` → **168/168** · `cd contracts && cargo test` → **41/41** · `node scripts/verify-wasm.mjs` → deployed wasm == fresh build == repo (needs the [Stellar CLI](https://developers.stellar.org/docs/tools/stellar-cli/install-cli)) |
 | contracts (testnet) | wallet `CAI43NYELRN2HZO7PVEBIJDEQ2NYBNVPVWENMDT2XKX7GUXVXZ565HZJ` · scorer `CAC5LOVGIS24KFMBQAJU2WIE4BWF4ERHFHGTIEGMNFNA7P6VIPB2CXNC` · test USDC `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
 | example txs | [payment settled `374232c1…`](https://stellar.expert/explorer/testnet/tx/374232c18755aea6d4a829f8ad2c84ac14aae9d9a83ecd879f2ea90a5d50a1dc) · [gate failure committed on-ledger `ef37cff2…`](https://stellar.expert/explorer/testnet/tx/ef37cff212465ed4d36d20149259f32dccacfc474718eda74c10f447236535b5) · every other hash in [`scripts/DEPLOYMENT.md`](scripts/DEPLOYMENT.md) |
 
@@ -407,7 +407,7 @@ The hosted demo is a convenience, not part of the security boundary:
 ## Where the gate runs (contract, not client)
 
 `__check_auth` on the wallet contract, **in this exact order** — each row a
-stable error code that a test pins as a *refusal* (35 contract tests):
+stable error code that a test pins as a *refusal* (41 contract tests):
 
 | step | check | applies to | error |
 | ---- | ----- | ---------- | ----- |
@@ -495,7 +495,7 @@ reads as first-time again (S1 = +40, conservative: it raises the score,
 never lowers it). A 2,000-payment contract test pins the ring at 64 with the
 persistent entry still present and the window aging to 0; another proves
 100 distinct recipients are all remembered beyond 64; a third proves the TTL
-refresh on write. Tests: **35** contract (25 wallet + 10 scorer), **168**
+refresh on write. Tests: **41** contract (30 wallet + 11 scorer), **168**
 server, `tsc` clean, 0 warnings.
 
 **After a veto: escalation is policy-level, not payment-level.** A veto is
@@ -674,11 +674,13 @@ mistakable for "paid".
   `tools/list` / `tools/call propose_payment`) runs the same agent client as
   `POST /api/charge` — same exposure, same refusals, no extra auth
 - **168 server tests** (refusal-first: every gate has a test that proves
-  *refusal*, not just acceptance) + **35 contract tests** — all green
-- **full mutation check** (`cargo-mutants`, Dec 27): 120 mutants — **86 caught,
-  15 missed, 1 timeout, 18 unviable** (86 of 102 viable, 84%); the two tests
-  added Dec 27 closed the `set_owner` / `is_paused` gaps a partial run found;
-  the remaining misses are listed in [`RESULTS.md`](RESULTS.md)
+  *refusal*, not just acceptance) + **41 contract tests** — all green
+- **mutation check** (`cargo-mutants`, Dec 27–28): full run — 120 mutants:
+  86 caught, 15 missed, 1 timeout, 18 unviable; six tests then closed 8 of the
+  misses (targeted rerun 8/8 caught), the other 7 re-tested and still missed —
+  **94 of 102 viable mutants caught (92%)** on the current tests, timeout
+  counted not caught; details and the 7 remaining misses in
+  [`RESULTS.md`](RESULTS.md)
 - the diagnostics mapper (tests use a real captured veto payload)
 
 **Not present, on purpose (scope):**
@@ -712,7 +714,7 @@ committed during the window, and `git log` proves it.
 
 ```sh
 cd server && npm test && npm run typecheck   # 168/168, tsc clean
-cd contracts && cargo test                  # 35/35 (25 wallet + 10 scorer)
+cd contracts && cargo test                  # 41/41 (30 wallet + 11 scorer)
 node scripts/verify-wasm.mjs                # deployed wasm == fresh build == repo
 ```
 

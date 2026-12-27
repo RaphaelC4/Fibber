@@ -267,7 +267,7 @@ and click **Run full demo**. Or locally: `git clone` → `cd fibber/server` → 
 `http://localhost:8787` and click **Run full demo** (whole arc + self-reset;
 single loop: **Run agent payment**; terminal loop: `npm run agent`; admin:
 `npm run admin`). Tests: `npm test` (**168** today; 148 when this section was
-written) and `cd contracts && cargo test` (**35** today; 30 then). Two
+written) and `cd contracts && cargo test` (**41** today; 30 then). Two
 dependencies: Rust toolchain + Node ≥22.23.
 
 *Original Dec-14 plan said `npm run setup` / `npm run demo` / port 3001 /
@@ -386,14 +386,18 @@ record changed as follows:
   veto), record-and-allow repeat recipient (40 → 0 → 30 velocity), and
   paused scorer ⇒ `ScorerUnavailable` ⇒ unpause ⇒ works (§8 test 10).
 - **SPEC §8 is now 16/16.** Workspace tests 28/28 green at the time of this
-  amendment — **30/30 then, 35/35 now** (two later additions pin the
+  amendment — **30/30 then, 41/41 now** (two later additions pin the
   remaining gate refusals: #3 `MalformedPayment` via negative amount, #11
   `InvalidPolicy` via zero-window `set_policy`; the Dec 23 amendment adds
-  three hybrid-scorer storage tests; and a Dec 27 addition adds two wallet
-  tests — ownership transfer via `set_owner` and the `is_paused` view —
-  after a partial mutation run flagged both as untested; the full 120-mutant
-  run then completed on Dec 27 — 86 caught, 15 missed, 1 timeout, 18 unviable
-  (86/102 viable caught)); wasm builds
+  three hybrid-scorer storage tests; Dec 27 adds two wallet tests —
+  ownership transfer via `set_owner` and the `is_paused` view; and six more
+  tests on Dec 27–28 — `set_agent` reset, `approve` through the risk gate,
+  zero-amount transfer, negative/zero daily budget, and zero-amount preview
+  with negative remaining. The full 120-mutant run on Dec 27 — 86 caught, 15
+  missed, 1 timeout, 18 unviable — was followed by targeted reruns on the
+  current tests: the 8 previously missed mutants the new tests target are
+  now caught (8/8) and the remaining 7 are still missed, so **94 of 102
+  viable mutants caught (92%)**, timeout counted not caught); wasm builds
   `fibber_account.wasm` 13847 B, `fibber_risk.wasm` 7442 B.
 
 ### Amendment — Dec 15: rail milestone pulled forward; mppx open task RESOLVED
