@@ -675,6 +675,10 @@ mistakable for "paid".
   `POST /api/charge` — same exposure, same refusals, no extra auth
 - **168 server tests** (refusal-first: every gate has a test that proves
   *refusal*, not just acceptance) + **35 contract tests** — all green
+- **targeted mutation check**: the three wallet mutants a partial `cargo-mutants`
+  run flagged (`set_owner` → `()`, `is_paused` → `true`/`false`) are all caught
+  by the two tests added Dec 27; no full mutation score is claimed (details in
+  [`RESULTS.md`](RESULTS.md))
 - the diagnostics mapper (tests use a real captured veto payload)
 
 **Not present, on purpose (scope):**

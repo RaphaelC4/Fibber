@@ -391,7 +391,9 @@ record changed as follows:
   `InvalidPolicy` via zero-window `set_policy`; the Dec 23 amendment adds
   three hybrid-scorer storage tests; and a Dec 27 addition adds two wallet
   tests — ownership transfer via `set_owner` and the `is_paused` view —
-  after a partial mutation run flagged both as untested); wasm builds
+  after a partial mutation run flagged both as untested, and a targeted
+  rerun caught all 3 flagged wallet mutants; the full 120-mutant run was not
+  completed, so no mutation score is claimed); wasm builds
   `fibber_account.wasm` 13847 B, `fibber_risk.wasm` 7442 B.
 
 ### Amendment — Dec 15: rail milestone pulled forward; mppx open task RESOLVED
