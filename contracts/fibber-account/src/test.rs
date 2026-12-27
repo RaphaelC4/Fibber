@@ -483,6 +483,49 @@ fn owner_can_admin_set_policy() {
 }
 
 #[test]
+fn owner_can_transfer_ownership_and_old_owner_loses_admin() {
+    let e = Env::default();
+    let f = setup(&e, 50);
+    let new_owner_key = keypair(31);
+    let new_owner = register_stellar_account(&e, &new_owner_key);
+
+    // The current owner hands ownership to a new key.
+    let inv = admin_invocation(
+        &e,
+        &f.account,
+        "set_owner",
+        std::vec![to_scval(&e, new_owner.clone())],
+    );
+    e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 1, inv)]);
+    FibberAccountClient::new(&e, &f.account)
+        .try_set_owner(&new_owner)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        FibberAccountClient::new(&e, &f.account).get_owner(),
+        new_owner
+    );
+
+    // The new owner can administer... (the wallet's nonce counts every
+    // signed entry on the wallet, whichever delegate key signed it)
+    let inv = admin_invocation(&e, &f.account, "pause", std::vec![]);
+    e.set_auths(&[signed_entry(&e, &f.account, &new_owner_key, 2, inv)]);
+    FibberAccountClient::new(&e, &f.account)
+        .try_pause()
+        .unwrap()
+        .unwrap();
+    assert!(FibberAccountClient::new(&e, &f.account).is_paused());
+
+    // ...and the previous owner is refused administration.
+    let inv = admin_invocation(&e, &f.account, "unpause", std::vec![]);
+    e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 3, inv)]);
+    let res = FibberAccountClient::new(&e, &f.account).try_unpause();
+    assert!(res.is_err(), "the previous owner must lose admin rights");
+    assert_check_auth_error(&e, Error::UnknownDelegate);
+    assert!(FibberAccountClient::new(&e, &f.account).is_paused());
+}
+
+#[test]
 fn owner_payment_passes_risk_gate() {
     let e = Env::default();
     let f = setup(&e, 50); // score 50 < threshold 70
@@ -812,6 +855,24 @@ fn paused_blocks_payments_but_not_admin() {
         .try_transfer(&f.account, &f.recipient, &100)
         .unwrap()
         .unwrap();
+}
+
+#[test]
+fn is_paused_tracks_pause_and_unpause() {
+    let e = Env::default();
+    let f = setup(&e, 50);
+    let client = FibberAccountClient::new(&e, &f.account);
+    assert!(!client.is_paused());
+
+    let inv1 = admin_invocation(&e, &f.account, "pause", std::vec![]);
+    e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 1, inv1)]);
+    client.try_pause().unwrap().unwrap();
+    assert!(client.is_paused());
+
+    let inv2 = admin_invocation(&e, &f.account, "unpause", std::vec![]);
+    e.set_auths(&[signed_entry(&e, &f.account, &f.owner_key, 2, inv2)]);
+    client.try_unpause().unwrap().unwrap();
+    assert!(!client.is_paused());
 }
 
 // ---------------------------------------------------------------------------

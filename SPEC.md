@@ -267,7 +267,7 @@ and click **Run full demo**. Or locally: `git clone` → `cd fibber/server` → 
 `http://localhost:8787` and click **Run full demo** (whole arc + self-reset;
 single loop: **Run agent payment**; terminal loop: `npm run agent`; admin:
 `npm run admin`). Tests: `npm test` (**168** today; 148 when this section was
-written) and `cd contracts && cargo test` (**33** today; 30 then). Two
+written) and `cd contracts && cargo test` (**35** today; 30 then). Two
 dependencies: Rust toolchain + Node ≥22.23.
 
 *Original Dec-14 plan said `npm run setup` / `npm run demo` / port 3001 /
@@ -386,10 +386,12 @@ record changed as follows:
   veto), record-and-allow repeat recipient (40 → 0 → 30 velocity), and
   paused scorer ⇒ `ScorerUnavailable` ⇒ unpause ⇒ works (§8 test 10).
 - **SPEC §8 is now 16/16.** Workspace tests 28/28 green at the time of this
-  amendment — **30/30 then, 33/33 now** (two later additions pin the
+  amendment — **30/30 then, 35/35 now** (two later additions pin the
   remaining gate refusals: #3 `MalformedPayment` via negative amount, #11
   `InvalidPolicy` via zero-window `set_policy`; the Dec 23 amendment adds
-  three hybrid-scorer storage tests); wasm builds
+  three hybrid-scorer storage tests; and a Dec 27 addition adds two wallet
+  tests — ownership transfer via `set_owner` and the `is_paused` view —
+  after a partial mutation run flagged both as untested); wasm builds
   `fibber_account.wasm` 13847 B, `fibber_risk.wasm` 7442 B.
 
 ### Amendment — Dec 15: rail milestone pulled forward; mppx open task RESOLVED
