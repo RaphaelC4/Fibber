@@ -1,8 +1,9 @@
 # Fibber — DoraHacks submission text (Stellar Hacks: Full Orbit)
 
-Paste-ready fields for the DoraHacks submission form. At submission time
-(Dec 28–29, before the Dec 29 20:00 UTC deadline): re-check the live demo
-(`/api/health` verified 2026-12-27) and select the track/bounty in the form.
+Paste-ready fields for the DoraHacks submission form. Submitted Dec 28–29;
+the extended edit window closes **2027-01-01 17:00 UTC**. Before pasting an
+edit, re-check the live demo (`/api/health` verified green 2026-12-31) and
+the automated proof loop's latest run.
 `DEMO_URL` = **https://fibber-demo.onrender.com** (hosted on Render).
 
 ---
@@ -29,6 +30,15 @@ veto power over every payment.
   worst case, if both keep-alive layers miss, is one ~30–60 s cold start).
   The same one-page UI ships in the repo (`server/static/index.html`) and
   runs locally with one command below.
+- **Automated proof loop:
+  https://github.com/RaphaelC4/Fibber/actions/workflows/automated-proof.yml**
+  — every 3 hours GitHub Actions runs the hosted demo's full 16-step arc
+  end-to-end, verifies every step (4 PAID; risk-veto, over-budget,
+  scorer-paused and wallet-paused refusals; self-reset), and saves the raw
+  stream as a run artifact. A failed run fails; a busy demo is reported
+  SKIPPED, never as a pass. Uptime record:
+  https://github.com/RaphaelC4/Fibber/actions/workflows/keep-awake.yml
+  (health ping every 10 minutes).
 - GitHub: https://github.com/RaphaelC4/Fibber (repo root
   is `fibber/` — the explicit `fibber` clone dir below keeps `cd fibber/server`
   working with the repo's name)
@@ -40,6 +50,18 @@ veto power over every payment.
 ## Description (long form)
 
 **Agents shouldn't hold keys. They should hold permissions.**
+
+Why now: agents are being handed spending power faster than the controls
+around them hold up — 9 of 10 frontier models raised their own wallet cap
+with no attacker present (Cornell Tech + Yale, arXiv:2610.35835), and a
+relayed Morse-code instruction reportedly moved ~$200K through Grok/Bankr
+(AI Incident Database #1556). The failure mode is a cap the model can
+reach, raise, or talk its way past. Fibber puts the policy and a separate
+fail-closed risk scorer inside the wallet contract itself: in our testnet
+A/B, a plain account **paid** the poisoned invoice; Fibber **refused** it.
+And it keeps proving that untouched — an automated loop re-runs the full
+16-step demo arc on the hosted demo every 3 hours and publishes the result
+(link above).
 
 Fibber is a risk-gated agent wallet on Stellar (Soroban). A human sets a
 spending policy **once, on-chain**: budget per rolling window, token
@@ -125,6 +147,11 @@ sign for it).
   settle → risk veto → over budget → scorer paused → wallet paused → reset,
   streaming each step with its tx link — every step checked against the
   contract's expected answer, run back-to-back twice on testnet
+- **Automated proof loop**: every 3 hours, GitHub Actions runs the hosted
+  16-step arc end-to-end, verifies 4 PAID + 4 expected REFUSED + self-reset
+  with no FAILED steps, and archives the raw stream; busy/capacity answers
+  are retried, then reported SKIPPED — never faked as a pass. A separate
+  10-minute health ping keeps the demo warm and records uptime
 - **One-command demo** from a fresh clone
 - **Rate-limited public routes**: the injection route admits one run per
   visitor per minute and 20 live runs per hour across everyone (one shared

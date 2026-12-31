@@ -1,6 +1,8 @@
 # Fibber
 
 [![CI](https://github.com/RaphaelC4/Fibber/actions/workflows/ci.yml/badge.svg)](https://github.com/RaphaelC4/Fibber/actions/workflows/ci.yml)
+[![Automated proof loop](https://github.com/RaphaelC4/Fibber/actions/workflows/automated-proof.yml/badge.svg)](https://github.com/RaphaelC4/Fibber/actions/workflows/automated-proof.yml)
+[![Keep demo awake](https://github.com/RaphaelC4/Fibber/actions/workflows/keep-awake.yml/badge.svg)](https://github.com/RaphaelC4/Fibber/actions/workflows/keep-awake.yml)
 
 [![The Fibber console: spending policy, testnet accounts and a live risk verdict — click to open the demo](docs/screenshots/console.png)](https://fibber-demo.onrender.com)
 
@@ -17,6 +19,7 @@ check it, don't take our word.
 
 | criterion | where to check | what the evidence is |
 | --------- | -------------- | -------------------- |
+| **Works repeatedly, untouched** | [Automated proof loop](https://github.com/RaphaelC4/Fibber/actions/workflows/automated-proof.yml) · [Keep demo awake](https://github.com/RaphaelC4/Fibber/actions/workflows/keep-awake.yml) | Every 3 hours, GitHub Actions runs the hosted demo's full 16-step arc end-to-end (4 PAID, risk veto, over-budget, scorer-paused and wallet-paused refusals, self-reset), verifies every step, and saves the raw stream as a run artifact — a failed or busy run is reported as failed/skipped, never as a pass. Separately, a health ping every 10 minutes keeps the demo warm and doubles as its uptime record. |
 | **Agent cannot move funds directly** — it only requests authorized invocations | [Who can move money](#who-can-move-money-and-who-cannot) · [A/B](#ab--the-same-poisoned-invoice-with-and-without-the-wallet) | The wallet contract holds the USDC; the agent signs a request and `__check_auth` decides. A/B: a plain account **paid** the same poisoned invoice on testnet; Fibber refused it (contract error #9). |
 | **Identity precision** — what gets signed | [What gets signed, precisely](#what-gets-signed-precisely) | Agent: a CAP-71 authorization entry over exactly `(wallet, token, recipient, amount, nonce, expiry)`, mixed with the network passphrase and signed by the agent's key. Owner admin calls use the same delegate-entry path. No wallet key exists. |
 | **Scorer trust model** — on-chain, computation shown | [The risk scorer](#the-risk-scorer--rule-based-not-ml-not-ai) | Separate contract: four rules S1–S4 (+40/+30/+30/+20), sum capped at 100, veto at ≥ threshold (live demo: 50). Paused or unreachable → `ScorerUnavailable` (#1), fail-closed. `preview()` runs the same computation. |
@@ -31,6 +34,14 @@ check it, don't take our word.
 | **Don't present mocked scoring as live** | [What's real, what's not](#whats-real-whats-not-honest-status) | The live scorer is the deployed rule-based contract; the UI preview calls its `preview()`. The only simulated piece is the injection model step without a key — and it is labelled. |
 
 ## The problem, with receipts
+
+**Why now:** agents are being handed spending power faster than the controls
+around them hold up. The failure mode is not a stolen key — it is a cap the
+model can reach, raise, or talk its way past, and then a payment nobody
+vetoed. Fibber's answer is a policy plus a separate fail-closed scorer inside
+the wallet contract's `__check_auth`, where the agent's key cannot rewrite
+them: in the A/B below, a plain account **paid** the poisoned invoice and
+Fibber **refused** it. The receipts:
 
 On May 4 2026 an X user reportedly got Grok to relay a Morse-code instruction
 to Bankrbot, moving 3B DRB on Base — about $200K per the [AI Incident Database
