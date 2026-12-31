@@ -1,0 +1,176 @@
+name: Automated proof loop
+
+# End-to-end proof that the hosted demo still works, untouched.
+#
+# Every 3 hours this job asks the hosted demo to run its full self-resetting
+# arc (POST /api/demo): fresh window -> 4 payments settle -> risk veto ->
+# over budget -> scorer paused (fail-closed) -> wallet paused -> reset.
+# The NDJSON stream is saved as an artifact and checked step by step:
+# the run only passes with 4 PAID, 4 REFUSED (risk veto, over budget,
+# scorer paused, wallet paused), a final APPLIED reset, and no FAILED or
+# error step. Anything else fails the job — a red run is data, not hidden.
+#
+# Honest capacity handling: if a judge (or another run) is using the demo,
+# the arc route answers 409; if the shared hourly arc budget is spent it
+# answers 429. Both are retried a limited number of times, then reported
+# as SKIPPED in the summary — never counted as a pass. The injection route
+# is deliberately not used here: it spends the shared live-model quota.
+#
+# No secrets: the hosted demo holds its own published testnet credentials.
+# Testnet only, no real funds.
+
+on:
+  schedule:
+    # Every 3 hours, offset from the top of the hour to dodge schedule
+    # congestion. The arc locks the demo for ~2 minutes per run.
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: automated-proof
+  cancel-in-progress: false
+
+jobs:
+  proof:
+    name: Run the hosted 16-step arc and verify it
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Health check
+        run: |
+          mkdir -p proof
+          curl --fail --silent --show-error \
+            --max-time 120 --retry 2 --retry-delay 20 --retry-all-errors \
+            https://fibber-demo.onrender.com/api/health \
+            | tee proof/health.json
+          echo
+
+      - name: Run the full arc (retry only on busy/capacity)
+        id: arc
+        run: |
+          status=000
+          for attempt in 1 2 3; do
+            status=$(curl --silent --show-error \
+              --max-time 600 \
+              -o proof/arc.ndjson \
+              -D proof/arc-headers.txt \
+              -w '%{http_code}' \
+              -X POST https://fibber-demo.onrender.com/api/demo || echo 000)
+            echo "attempt $attempt: HTTP $status"
+            if [ "$status" = "200" ]; then
+              break
+            fi
+            if [ "$status" = "409" ] || [ "$status" = "429" ]; then
+              if [ "$attempt" -lt 3 ]; then
+                echo "demo busy or at capacity (HTTP $status) — waiting 150s before retry"
+                sleep 150
+                continue
+              fi
+              echo "still HTTP $status after retries — reporting SKIPPED, not a pass"
+              echo "result=skipped" >> "$GITHUB_OUTPUT"
+              echo "status=$status" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "unexpected HTTP $status from /api/demo"
+            cat proof/arc.ndjson || true
+            exit 1
+          done
+          echo "result=ran" >> "$GITHUB_OUTPUT"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the arc stream step by step
+        if: steps.arc.outputs.result == 'ran'
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          from datetime import datetime, timezone
+
+          path = "proof/arc.ndjson"
+          steps = []
+          with open(path) as f:
+              for line in f:
+                  line = line.strip()
+                  if line:
+                      steps.append(json.loads(line))
+
+          problems = []
+          if len(steps) < 16:
+              problems.append(f"only {len(steps)} steps streamed, expected the full 16-step arc")
+          for i, s in enumerate(steps, start=1):
+              if s.get("n") != i:
+                  problems.append(f"step numbering broken at position {i}: n={s.get('n')}")
+                  break
+          failed = [s for s in steps if s.get("outcome") == "FAILED" or s.get("kind") == "error"]
+          if failed:
+              problems.append(f"{len(failed)} FAILED/error step(s): " +
+                              "; ".join(f"#{s.get('n')} {s.get('label')}: {s.get('reason')}" for s in failed))
+          paid = [s for s in steps if s.get("outcome") == "PAID"]
+          refused = [s for s in steps if s.get("outcome") == "REFUSED"]
+          if len(paid) != 4:
+              problems.append(f"expected 4 PAID steps, got {len(paid)}")
+          if len(refused) != 4:
+              problems.append(f"expected 4 REFUSED steps, got {len(refused)}")
+          labels = " | ".join(s.get("label", "") for s in refused)
+          for needle in ("risk veto", "over budget", "scorer paused", "wallet paused"):
+              if needle not in labels:
+                  problems.append(f"missing expected refusal: {needle}")
+          if not steps or steps[-1].get("kind") != "reset" or steps[-1].get("outcome") != "APPLIED":
+              problems.append("final step is not an APPLIED reset — demo may be left dirty")
+
+          now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+          lines = []
+          if problems:
+              lines.append(f"## Automated proof: FAILED — {now}")
+              lines.append("")
+              for p in problems:
+                  lines.append(f"- {p}")
+          else:
+              extra = len(steps) - 16
+              note = f" (+{extra} recovery step(s) for state left by an earlier run)" if extra else ""
+              lines.append(f"## Automated proof: PASS — 16/16 core arc, {now}")
+              lines.append("")
+              lines.append(f"{len(steps)} steps streamed{note}: "
+                           f"{len(paid)} PAID, {len(refused)} REFUSED "
+                           "(risk veto, over budget, scorer paused, wallet paused), "
+                           "final reset APPLIED, no FAILED steps.")
+          lines.append("")
+          lines.append("| # | step | outcome | tx |")
+          lines.append("| - | ---- | ------- | -- |")
+          for s in steps:
+              tx = s.get("tx")
+              tx_cell = f"[{tx[:8]}…](https://stellar.expert/explorer/testnet/tx/{tx})" if tx else "—"
+              label = str(s.get("label", "")).replace("|", "\\|")
+              lines.append(f"| {s.get('n')} | {label} | {s.get('outcome')} | {tx_cell} |")
+          lines.append("")
+          lines.append("Raw NDJSON stream is attached to this run as an artifact. "
+                       "Stellar testnet only — no real funds.")
+          summary = "\n".join(lines) + "\n"
+          print(summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(summary)
+          if problems:
+              sys.exit(1)
+          PY
+
+      - name: Report a skipped run honestly
+        if: steps.arc.outputs.result == 'skipped'
+        run: |
+          {
+            echo "## Automated proof: SKIPPED — $(date -u '+%Y-%m-%d %H:%M UTC')"
+            echo
+            echo "The hosted demo answered HTTP ${{ steps.arc.outputs.status }} (busy or at its shared hourly arc capacity) on all 3 attempts."
+            echo "This run is **not** a pass and proves nothing either way; the next scheduled run will try again."
+            echo "The last response body is attached to this run as an artifact."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save the raw proof stream
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: automated-proof-${{ github.run_id }}
+          path: proof/
+          if-no-files-found: ignore
+          retention-days: 90
